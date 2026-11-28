@@ -35,15 +35,15 @@ function squeeze(buf: Uint8Array): Uint8Array {
       if (VERBOSE) console.error(form.name, choice, z);
     }
   }
-  // Banded filtering for the true-colour forms, built from the brute-force rows.
-  for (const c of [...cands]) {
-    if (c.choice !== 'brute' || c.form.bpp < 3 || !c.raw) continue;
-    const raw = banded(c.form.samples, width, height, c.form.bpp, c.raw, BAND);
-    const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(c.form);
-    cands.push({ form: c.form, choice: 'band', raw, z });
-    if (VERBOSE) console.error(c.form.name, 'band', z);
-  }
   cands.sort((a, b) => a.z - b.z);
+  // Banded filtering, built from the brute-force rows of the best true-colour form only (time is tight).
+  const top0 = cands[0], seed = cands.find((c) => c.choice === 'brute' && c.form === top0.form);
+  if (seed && seed.raw && seed.form.bpp >= 3) {
+    const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4]);
+    const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form);
+    cands.push({ form: seed.form, choice: 'band', raw, z });
+    if (VERBOSE) console.error(seed.form.name, 'band', z);
+  }
   // The optimal parser favours brute-force filtering over what zlib ranks it: prefer it when close.
   let best = cands.find((c) => c.choice !== 'band')!;
   const brute = cands.find((c) => c.choice === 'brute' && c.form === best.form);
