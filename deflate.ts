@@ -452,13 +452,64 @@ function costsFrom(ll: Float64Array, dd: Float64Array, llCost: Float64Array, dCo
   for (let i = 0; i < 30; i++) dCost[i] = dL[i] || 15;
 }
 
+/** Zopfli-style smoothing of counts so the code lengths form longer runs (cheaper header). */
+function rleSmooth(counts: Float64Array, n: number): Float64Array {
+  const c = Float64Array.from(counts.subarray(0, n));
+  let len = n; while (len > 0 && c[len - 1] === 0) len--;
+  if (len === 0) return c;
+  const good = new Uint8Array(len);
+  {
+    let sym = c[0], stride = 0;
+    for (let i = 0; i <= len; i++) {
+      if (i === len || c[i] !== sym) {
+        if ((sym === 0 && stride >= 5) || (sym !== 0 && stride >= 7)) for (let k = 0; k < stride; k++) good[i - k - 1] = 1;
+        stride = 1; if (i !== len) sym = c[i];
+      } else stride++;
+    }
+  }
+  let stride = 0, limit = c[0], sum = 0;
+  for (let i = 0; i <= len; i++) {
+    if (i === len || good[i] || Math.abs(c[i] - limit) >= 4) {
+      if (stride >= 4 || (stride >= 3 && sum === 0)) {
+        let v = Math.floor((sum + Math.floor(stride / 2)) / stride);
+        if (v < 1) v = 1;
+        if (sum === 0) v = 0;
+        for (let k = 0; k < stride; k++) c[i - k - 1] = v;
+      }
+      stride = 0; sum = 0;
+      if (i < len - 3) limit = Math.floor((c[i] + c[i + 1] + c[i + 2] + c[i + 3] + 2) / 4);
+      else if (i < len) limit = c[i];
+      else limit = 0;
+    }
+    stride++;
+    if (i !== len) sum += c[i];
+  }
+  // Never drop a used symbol.
+  for (let i = 0; i < n; i++) if (counts[i] > 0 && c[i] === 0) c[i] = 1;
+  return c;
+}
+
+/** Cheapest code for a block's histograms: plain or RLE-smoothed counts for each tree, by exact size. */
+function bestCode(ll: Float64Array, dd: Float64Array) {
+  const hasD = dd.some((v) => v > 0);
+  const llOpts = [huffLengths(ll, 15), huffLengths(rleSmooth(ll, 286), 15)];
+  const dOpts = hasD ? [huffLengths(dd, 15), huffLengths(rleSmooth(dd, 30), 15)] : [Uint8Array.of(1)];
+  let best: { llLens: Uint8Array; dLens: Uint8Array; h: ReturnType<typeof headerOf>; bits: number } | null = null;
+  for (const llLens of llOpts) for (const dl of dOpts) {
+    const dLens = new Uint8Array(30); dLens.set(dl.subarray(0, 30));
+    const h = headerOf(llLens, dLens);
+    let bits = 3 + h.bits;
+    for (let i = 0; i < 286; i++) if (ll[i]) bits += ll[i] * (llLens[i] + (i >= 265 && i < 285 ? LEN_EXTRA[i - 257] : 0));
+    for (let i = 0; i < 30; i++) if (dd[i]) bits += dd[i] * (dLens[i] + DIST_EXTRA[i]);
+    if (!best || bits < best.bits) best = { llLens, dLens, h, bits };
+  }
+  return best!;
+}
+
 function writeBlock(bw: BitWriter, p: Parse, s: number, e: number, last: boolean): void {
   const ll = new Float64Array(286), dd = new Float64Array(30);
   histograms(p, s, e, ll, dd);
-  const llLens = huffLengths(ll, 15);
-  const dl = dd.some((v) => v > 0) ? huffLengths(dd, 15) : Uint8Array.of(1);
-  const dLens = new Uint8Array(30); dLens.set(dl.subarray(0, 30));
-  const h = headerOf(llLens, dLens);
+  const { llLens, dLens, h } = bestCode(ll, dd);
   bw.write(last ? 1 : 0, 1); bw.write(2, 2);
   bw.write(h.hlit - 257, 5); bw.write(h.hdist - 1, 5); bw.write(h.hclen - 4, 4);
   for (let i = 0; i < h.hclen; i++) bw.write(h.clLens[CL_ORDER[i]], 3);
