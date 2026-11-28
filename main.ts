@@ -18,6 +18,7 @@ const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 const R = 2, RI = 1; // small inputs: two extra split/refine rounds (cheap); large inputs: one (time gate)
 const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: 384, iters: 3, blockIters: 4, rounds: 1, roundIters: RI };
 
+const DEEP_Z = 90000, DEEP_CHAIN = 1024;
 const VARIANTS: number[] = [];
 
 function squeeze(buf: Uint8Array): Uint8Array {
@@ -59,7 +60,8 @@ function squeeze(buf: Uint8Array): Uint8Array {
   collect();
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
   const small = raw.length <= 1 << 20;
-  const o = { ...(small ? SMALL : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512 };
+  // Large but very compressible images (text-heavy) gain ~0.7% from a longer chain and are cheap to parse; others gain nothing.
+  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512 };
   const m = findMatches(raw, o.chain, o.nice, o.probes);
   let mine = zdeflate(raw, o, m);
   // Small inputs are cheap: also try other split granularities on the same matches, keep the smallest.
