@@ -5,6 +5,7 @@ import { deflateSync } from 'node:zlib';
 import { decode, encodePng, formsOf, chunkOverhead } from './png.ts';
 import type { Form } from './png.ts';
 import { filtered } from './filter.ts';
+import { zdeflate } from './deflate.ts';
 import type { Choice } from './filter.ts';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
@@ -28,10 +29,10 @@ function squeeze(buf: Uint8Array): Uint8Array {
   cands.sort((a, b) => a.z - b.z);
   const best = cands[0];
   let bestZ: Uint8Array = deflateSync(best.raw, { level: 9, memLevel: 9 });
-  for (const strategy of [1, 2, 3]) {
-    const z = deflateSync(best.raw, { level: 9, memLevel: 9, strategy });
-    if (z.length < bestZ.length) bestZ = z;
-  }
+  const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
+  const mine = zdeflate(best.raw, { chain: 64, nice: 1 << 20, iters: 6, blockIters: 2, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
+  if (mine.length < bestZ.length) bestZ = mine;
+  if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', bestZ.length);
   return encodePng(width, height, best.form, new Uint8Array(bestZ.buffer, bestZ.byteOffset, bestZ.length));
 }
 
