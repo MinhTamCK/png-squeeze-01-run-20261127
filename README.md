@@ -37,3 +37,5 @@ committed and loaded by `deflate.ts`, so no install step is needed to run. Rebui
 - Banded filtering: rows are grouped in bands of 16; each band takes either the per-row brute-force filters or one
   fixed filter for all its rows, whichever zlib (with the previous 32 KB as dictionary) finds smallest. Keeping one
   filter across a band preserves the byte-exact repeats of text and UI that per-row choice breaks.
+
+Merged with the encoder back-end improvements (package-merge Huffman lengths, DP code-length RLE header, extra split/refine rounds, RLE-smoothed code lengths, chain 384 on large inputs) on top of banded filtering.
