@@ -150,8 +150,8 @@ export function findMatches(
  */
 export function parseDP(
   data: usize, off: usize, len: usize, dist: usize, s: i32, e: i32,
-  litCost: usize, lenCost: usize, dTab: usize, tops: usize, ntops: i32, lim: i32,
-  cost: usize, fromLen: usize, fromDist: usize,
+  litCost: usize, lenCost: usize, dTab: usize, tops: usize, ntops: i32, lim0: i32,
+  cost: usize, fromLen: usize, fromDist: usize, limEnd: i32,
 ): void {
   const n = e - s;
   for (let i = 0; i <= n; i++) store<f64>(cost + (<usize>i << 3), Infinity);
@@ -170,6 +170,8 @@ export function parseDP(
       if (hi < lo) continue;
       const dc = distCode(d);
       const base = ci + load<f64>(dTab + (<usize>dc << 3)) + load<f64>(dTab + (<usize>(dc + 30) << 3));
+      // A match cut short by its source (hi < 258) may need any end point; a maximal one only the code tops.
+      const lim = hi < 258 ? limEnd : lim0;
       const top = hi > lim ? lim : hi;
       for (let l = lo; l <= top; l++) {
         const c = base + load<f64>(lenCost + (<usize>l << 3));
