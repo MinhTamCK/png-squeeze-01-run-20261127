@@ -40,3 +40,9 @@ committed and loaded by `deflate.ts`, so no install step is needed to run. Rebui
 
 Merged with the encoder back-end improvements (package-merge Huffman lengths, DP code-length RLE header, extra split/refine rounds, RLE-smoothed code lengths, chain 384 on large inputs) on top of banded filtering.
 Large but very compressible true-colour images (text-heavy screens) use a longer chain (1024) since they are cheap to parse.
+- Third hash chain (true colour only): keyed on the next 12 bytes plus the length of the pixel run starting there
+  (bytes equal to the byte one pixel later), walked up to 512 steps (2048 gave identical output on all eval sets). On text-heavy RGBA captures the 3-byte chains
+  are flooded by common pixels; this chain finds the long glyph/UI repeats directly (-1.6% bytes on a capture,
+  while the match search gets faster).
+- Biased brute force: when filter 0 beats the per-row brute force, rows are brute-forced again (zlib 9) but another
+  filter is taken only if it is 30% smaller; kept if zlib ranks it below filter 0.
