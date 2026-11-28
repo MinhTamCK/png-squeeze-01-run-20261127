@@ -22,6 +22,9 @@ const BIAS = 0.3;
 // Match finder's third hash chain (12 bytes + pixel-run length): finds long repeats cheaply on true-colour images.
 const CHAIN3 = 256;
 const BPP3 = 3;
+// Palette images: in the block refinement, maximal (258) matches also try every end length, not only code tops
+// (-0.3% bytes on flat images; fewer block iterations pay for the time).
+const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
 const DEEP_Z = 90000, DEEP_CHAIN = 1024;
 const VARIANTS: number[] = [];
 
@@ -73,7 +76,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
   const small = raw.length <= 1 << 20;
   // Large but very compressible images (text-heavy) gain ~0.7% from a longer chain and are cheap to parse; others gain nothing.
-  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258 };
+  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 ? PAL : {}) };
   const chain3 = bpp >= BPP3 ? CHAIN3 : 0;
   const m = findMatches(raw, o.chain, o.nice, o.probes, chain3, bpp);
   let mine = zdeflate(raw, o, m);

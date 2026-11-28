@@ -533,9 +533,9 @@ function writeBlock(bw: BitWriter, p: Parse, s: number, e: number, last: boolean
   bw.write(llCodes[256], llLens[256]);
 }
 
-export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[]; rounds?: number; roundIters?: number; minSyms?: number; greedyMin?: number; lim?: number }
+export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[]; rounds?: number; roundIters?: number; minSyms?: number; greedyMin?: number; lim?: number; lim0?: number; lateLim0?: boolean }
 /** Matches shorter than 258 try every length up to this (else only up to 32, then code tops and in full). */
-let parseLim = 32;
+let parseLim = 32, parseLim0 = 32;
 
 /** Re-parse each block [bounds] of p with its own statistics, keeping the best parse of each. */
 function refine(data: Uint8Array, m: Matches, p: Parse, bounds: number[], iters: number, llCost: Float64Array, dCost: Float64Array): [Parse, number[]] {
@@ -626,7 +626,7 @@ function optimalParse(data: Uint8Array, m: Matches, s: number, e: number, llCost
   const T0 = BUCKET_TOPS.findIndex((l) => l > LIM);
   const tops = new Int32Array(buf, L.tops, 32);
   for (let t = T0; t < BUCKET_TOPS.length; t++) tops[t - T0] = BUCKET_TOPS[t];
-  wasm.parseDP(L.data, L.off, L.len, L.dist, s, e, L.lit, L.lenC, L.dTab, L.tops, BUCKET_TOPS.length - T0, LIM, L.cost, L.fromLen, L.fromDist, parseLim);
+  wasm.parseDP(L.data, L.off, L.len, L.dist, s, e, L.lit, L.lenC, L.dTab, L.tops, BUCKET_TOPS.length - T0, parseLim0, L.cost, L.fromLen, L.fromDist, parseLim);
   const fromLen = new Uint16Array(buf, L.fromLen, n + 1), fromDist = new Uint16Array(buf, L.fromDist, n + 1);
   let cntSyms = 0;
   for (let j = n; j > 0; j -= fromLen[j]) cntSyms++;
@@ -657,7 +657,7 @@ function greedyStats(data: Uint8Array, m: Matches, ll: Float64Array, dd: Float64
 
 export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Array {
   const n = data.length;
-  parseLim = o.lim ?? 32;
+  parseLim = o.lim ?? 32; parseLim0 = o.lateLim0 ? 32 : o.lim0 ?? 32;
   m ??= findMatches(data, o.chain, o.nice, o.probes);
   const llCost = new Float64Array(286), dCost = new Float64Array(30);
   const mk = (): Parse => ({ lit: new Uint16Array(n + 1), dist: new Uint16Array(n + 1), n: 0 });
@@ -677,13 +677,14 @@ export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Ar
     optimalParse(data, m, 0, n, llCost, dCost, q);
     histograms(q, 0, q.n, ll, dd);
     const bits = blockBits(ll, dd);
-    costsFrom(ll, dd, llCost, dCost);
     if (bits < bestBits) { bestBits = bits; const t = best; best = q; q = t; }
+    costsFrom(ll, dd, llCost, dCost);
   }
   let p = best;
   q = null as unknown as Parse;
   // Split, then refine each block with its own statistics.
   const bounds = splitBlocks(p, o.minSyms ?? 512);
+  parseLim0 = o.lim0 ?? 32;
   let [fin, finBounds] = refine(data, m, p, bounds, o.blockIters, llCost, dCost);
   for (let r = 0; r < (o.rounds ?? 0); r++) {
     const b2 = splitBlocks(fin, o.minSyms ?? 512, finBounds);
