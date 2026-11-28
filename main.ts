@@ -61,7 +61,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
   const small = raw.length <= 1 << 20;
   // Large but very compressible images (text-heavy) gain ~0.7% from a longer chain and are cheap to parse; others gain nothing.
-  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512 };
+  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512 };
   const m = findMatches(raw, o.chain, o.nice, o.probes);
   let mine = zdeflate(raw, o, m);
   // Small inputs are cheap: also try other split granularities on the same matches, keep the smallest.
