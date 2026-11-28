@@ -21,6 +21,8 @@ function distCode(d: number): number {
 }
 
 const WSIZE = 32768;
+const BUCKET_TOPS = LEN_BASE.slice(1).map((b) => b - 1).concat([257]);
+const PROBE_SKIP = true;
 const MAXLEN = 258;
 
 export interface Matches { off: Int32Array; len: Uint16Array; dist: Uint16Array }
@@ -71,6 +73,7 @@ export function findMatches(data: Uint8Array, chain: number, nice: number, probe
         while (p > lim && p >= 0 && steps-- > 0) {
           if (data[p + pbest] === data[i + pbest]) {
             let l = 0;
+            if (data[p] === data[i]) { const r = (same[p] < same[i] ? same[p] : same[i]) + 1; l = r < maxl ? r : maxl; }
             while (l < maxl && data[p + l] === data[i + l]) l++;
             if (l > pbest) {
               pbest = l;
@@ -87,9 +90,11 @@ export function findMatches(data: Uint8Array, chain: number, nice: number, probe
       for (let k = 0; k < probes.length && best < maxl; k++) {
         const d = probes[k];
         if (d > i || d >= WSIZE) continue;
+        if (PROBE_SKIP && data[i - d + best] !== data[i + best]) continue;
         const p = i - d;
         let l = 0;
-        while (l < maxl && data[p + l] === data[i + l]) l++;
+        if (data[p] === data[i]) { const r = (same[p] < same[i] ? same[p] : same[i]) + 1; l = r < maxl ? r : maxl; }
+            while (l < maxl && data[p + l] === data[i + l]) l++;
         if (l >= 3) { tl[nt] = l; td[nt] = d; nt++; if (l > best) best = l; }
       }
       // Keep, by increasing distance, only candidates longer than every closer one.
@@ -316,7 +321,8 @@ function optimalParse(data: Uint8Array, m: Matches, s: number, e: number, llCost
   cost[0] = 0;
   const lenCost = new Float64Array(259);
   for (let l = 3; l <= 258; l++) { const c = LEN_CODE[l]; lenCost[l] = llCost[257 + c] + LEN_EXTRA[c]; }
-  const LIM = 96;
+  const LIM = 32;
+  const T0 = BUCKET_TOPS.findIndex((l) => l > LIM);
   for (let i = 0; i < n; i++) {
     const ci = cost[i];
     const lc = ci + llCost[data[s + i]];
@@ -336,6 +342,14 @@ function optimalParse(data: Uint8Array, m: Matches, s: number, e: number, llCost
         if (c < cost[i + l]) { cost[i + l] = c; fromLen[i + l] = l; fromDist[i + l] = d; }
       }
       if (hi > LIM) {
+        // Past LIM only the top length of each length code (same cost through the code) and the full length.
+        for (let t = T0; t < BUCKET_TOPS.length; t++) {
+          const l = BUCKET_TOPS[t];
+          if (l >= hi) break;
+          if (l < lo) continue;
+          const c = base + lenCost[l];
+          if (c < cost[i + l]) { cost[i + l] = c; fromLen[i + l] = l; fromDist[i + l] = d; }
+        }
         const c = base + lenCost[hi];
         if (c < cost[i + hi]) { cost[i + hi] = c; fromLen[i + hi] = hi; fromDist[i + hi] = d; }
       }

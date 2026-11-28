@@ -21,10 +21,10 @@ It uses only Node 22 built-ins, with no dependencies.
    The smaller of this and zlib's stream is kept.
 
 Everything is deterministic: work is bounded by fixed parameters, never by the clock. The full set of 8 takes
-about 30 s on one core.
+about 12 s on one core.
 
 ## Run
 ```
 MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
-(defaults: `/input` and `/output`). Practice-set score with the kit's local grader: 778,240 (house baseline 420,399).
+(defaults: `/input` and `/output`). Practice-set score with the kit's local grader: 777,020 (house baseline 420,399).

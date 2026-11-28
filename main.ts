@@ -13,6 +13,9 @@ import type { Choice } from './filter.ts';
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const VERBOSE = !!process.env.SQUEEZE_VERBOSE;
+// Fixed work sizes (never the clock): about 12 s for a set of 8 on one CPU here.
+const SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
+const SMALL = { chain: 1024, iters: 4, blockIters: 4 }, LARGE = { chain: 128, iters: 2, blockIters: 3 };
 
 function squeeze(buf: Uint8Array): Uint8Array {
   const img = decode(buf);
@@ -23,8 +26,8 @@ function squeeze(buf: Uint8Array): Uint8Array {
   for (const form of forms) {
     const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' ? [0, 'brute'] : [0]) : [0, 1, 2, 4, 'entropy', 'brute'];
     for (const choice of choices) {
-      const raw = filtered(form.samples, width, height, form.bpp, choice);
-      const z = deflateSync(raw, { level: 9, memLevel: 9 }).length + chunkOverhead(form);
+      const raw = filtered(form.samples, width, height, form.bpp, choice, BRUTE_LEVEL, BRUTE_CTX);
+      const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(form);
       // Keep filtered data only for the best so far and for brute-force trials (memory is tight).
       if (z < top) { top = z; for (const c of cands) if (c.choice !== 'brute') c.raw = null; }
       cands.push({ form, choice, raw: z <= top || choice === 'brute' ? raw : null, z });
@@ -39,10 +42,9 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const raw = best.raw!;
   cands.length = 0;
   collect();
-  let bestZ: Uint8Array = deflateSync(raw, { level: 9, memLevel: 9 });
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
-  const mine = zdeflate(raw, { ...(raw.length <= 1 << 20 ? { chain: 1024, iters: 5, blockIters: 5 } : { chain: 256, iters: 3, blockIters: 4 }), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
-  if (mine.length < bestZ.length) bestZ = mine;
+  const mine = zdeflate(raw, { ...(raw.length <= 1 << 20 ? SMALL : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
+  const bestZ = mine;
   if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', bestZ.length);
   return encodePng(width, height, best.form, new Uint8Array(bestZ.buffer, bestZ.byteOffset, bestZ.length));
 }
