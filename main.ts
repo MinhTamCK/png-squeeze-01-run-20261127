@@ -15,8 +15,8 @@ const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const VERBOSE = !!process.env.SQUEEZE_VERBOSE;
 // Fixed work sizes (never the clock): about 11-16 s CPU for a set of 8 on one CPU here.
 const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
-const R = 1, RI = 1; // one extra split/refine round with one reparse per block
-const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: 384, iters: 3, blockIters: 4, rounds: R, roundIters: RI };
+const R = 2, RI = 1; // small inputs: two extra split/refine rounds (cheap); large inputs: one (time gate)
+const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: 384, iters: 3, blockIters: 4, rounds: 1, roundIters: RI };
 
 const VARIANTS: number[] = [];
 
