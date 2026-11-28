@@ -20,7 +20,7 @@ It uses only Node 22 built-ins, with no dependencies.
    - Output: dynamic Huffman blocks with length-limited codes.
    The smaller of this and zlib's stream is kept.
 
-Everything is deterministic: work is bounded by fixed parameters, never by the clock. The full set of 8 takes
+RGB(A) parses start from greedy-parse statistics (matches of 8 or more), which lands near a better optimum on photo-like data. Everything is deterministic: work is bounded by fixed parameters, never by the clock. The full set of 8 takes
 about 12 s on one core.
 
 ## Run
