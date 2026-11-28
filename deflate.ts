@@ -590,14 +590,15 @@ function ensureMem(bytes: number): void {
 }
 const al = (x: number): number => (x + 15) & ~15;
 
-export function findMatches(data: Uint8Array, chain: number, nice: number, probes: number[] = []): Matches {
+export function findMatches(data: Uint8Array, chain: number, nice: number, probes: number[] = [], chain3 = 0, per = 4): Matches {
   const n = data.length;
   for (let cap = Math.max(1024, n * 2); ; cap *= 2) {
     let p = 1024;
     const take = (b: number): number => { const r = p; p = al(p + b); return r; };
     const dataP = take(n + 16), same = take(2 * n + 4), off = take(4 * n + 8);
     const head = take(4 << 16), head2 = take(4 << 16), prev = take(4 * WSIZE), prev2 = take(4 * WSIZE);
-    const nt = 4 * chain + 8 + probes.length, tl = take(4 * nt), td = take(4 * nt), pr = take(4 * probes.length + 4);
+    const head3 = take(4 << 16), prev3 = take(4 * WSIZE), same4 = take(chain3 > 0 ? 2 * n + 4 : 16);
+    const nt = 4 * chain + 8 + probes.length + chain3, tl = take(4 * nt), td = take(4 * nt), pr = take(4 * probes.length + 4);
     const lit = take(256 * 8), lenC = take(259 * 8), dTab = take(60 * 8), tops = take(4 * 32);
     const cost = take(8 * (n + 1)), fromLen = take(2 * (n + 1)), fromDist = take(2 * (n + 1));
     const len = take(2 * cap), dist = take(2 * cap);
@@ -605,7 +606,7 @@ export function findMatches(data: Uint8Array, chain: number, nice: number, probe
     const buf = wasm.memory.buffer;
     new Uint8Array(buf, dataP, n + 16).fill(0).set(data);
     new Int32Array(buf, pr, probes.length).set(probes);
-    const cnt = wasm.findMatches(dataP, n, chain, nice, pr, probes.length, same, off, len, dist, cap, head, head2, prev, prev2, tl, td);
+    const cnt = wasm.findMatches(dataP, n, chain, nice, pr, probes.length, same, off, len, dist, cap, head, head2, prev, prev2, tl, td, head3, prev3, chain3, same4, per);
     if (cnt < 0) continue;
     L = { data: dataP, off, len, dist, lit, lenC, dTab, tops, cost, fromLen, fromDist, src: data };
     return { off: new Int32Array(buf, off, n + 1), len: new Uint16Array(buf, len, cnt), dist: new Uint16Array(buf, dist, cnt) };

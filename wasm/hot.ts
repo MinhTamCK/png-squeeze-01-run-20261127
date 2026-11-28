@@ -5,6 +5,7 @@ const WSIZE: i32 = 32768;
 const WMASK: i32 = WSIZE - 1;
 const HBITS: i32 = 16;
 const MAXLEN: i32 = 258;
+const LONG3: i32 = 12;
 
 // same[i] (u16): how many following bytes equal data[i] (capped at 65535).
 function fillSame(data: usize, same: usize, n: i32): void {
@@ -38,7 +39,21 @@ export function findMatches(
   data: usize, n: i32, chain: i32, nice: i32, probes: usize, np: i32,
   same: usize, off: usize, len: usize, dist: usize, cap: i32,
   head: usize, head2: usize, prev: usize, prev2: usize, tl: usize, td: usize,
+  head3: usize, prev3: usize, chain3: i32, same4: usize, per: i32,
 ): i32 {
+  if (chain3 > 0) {
+    // same4[i]: for how many positions from i on data[j] == data[j + per] (a run of one pixel of `per` bytes), capped.
+    for (let i = n - 1; i >= 0; i--) {
+      let v: i32 = 0;
+      if (i + per < n && load<u8>(data + i) == load<u8>(data + i + per)) {
+        v = <i32>load<u16>(same4 + (<usize>(i + 1) << 1)) + 1;
+        if (v > 65535) v = 65535;
+      }
+      store<u16>(same4 + (<usize>i << 1), <u16>v);
+    }
+  }
+  memory.fill(head3, 0xff, 4 << HBITS);
+  memory.fill(prev3, 0, 4 * WSIZE);
   fillSame(data, same, n);
   memory.fill(head, 0xff, 4 << HBITS);
   memory.fill(head2, 0xff, 4 << HBITS);
@@ -56,6 +71,14 @@ export function findMatches(
     const s: u32 = sameI > 300 ? 300 : <u32>sameI;
     const h2 = <i32>(((key ^ (s << 24) ^ (s >> 8 << 20)) * 0x85ebca6b) >>> (32 - HBITS));
     const maxl: i32 = n - i < MAXLEN ? n - i : MAXLEN;
+    // A third chain keyed on the next LONG3 bytes: only candidates for a long match, walked deeper (chain3) than the
+    // 3-byte chains, which drown in common pixels on text-heavy true-colour images.
+    let h3: i32 = -1;
+    if (chain3 > 0 && i + LONG3 <= n) {
+      const r4 = <i32>load<u16>(same4 + (<usize>i << 1));
+      const k = load<u64>(data + i) * 0x9e3779b97f4a7c15 ^ <u64>load<u32>(data + i + 8) * 0xc2b2ae3d27d4eb4f ^ <u64>(r4 > 300 ? 300 : r4) * 0xff51afd7ed558ccd;
+      h3 = <i32>((k ^ (k >> 29)) * 0x165667b19e3779f9 >> (64 - HBITS));
+    }
     if (inheritLen > 0) {
       inheritLen--;
       if (inheritLen >= 3 && inheritLen <= maxl) {
@@ -65,6 +88,32 @@ export function findMatches(
       let nt: i32 = 0, best: i32 = 2;
       const lim = i - WSIZE;
       const c0 = load<u8>(data + i);
+      let best3: i32 = 0;
+      if (h3 >= 0) {
+        let p: i32 = load<i32>(head3 + (<usize>h3 << 2));
+        let steps: i32 = chain3;
+        let pbest: i32 = LONG3 - 1;
+        while (p > lim && p >= 0 && steps-- > 0) {
+          if (load<u32>(data + p + pbest - 3) == load<u32>(data + i + pbest - 3) && load<u64>(data + p) == load<u64>(data + i)) {
+            let l: i32 = 0;
+            if (load<u8>(data + p) == c0) {
+              const sp = sameAt(same, p);
+              const r = (sp < sameI ? sp : sameI) + 1;
+              l = r < maxl ? r : maxl;
+            }
+            l = extend(data, p, i, l, maxl);
+            if (l > pbest) {
+              pbest = l;
+              store<i32>(tl + (<usize>nt << 2), l); store<i32>(td + (<usize>nt << 2), i - p); nt++;
+              if (l >= maxl) break;
+            }
+          }
+          const q = load<i32>(prev3 + (<usize>(p & WMASK) << 2));
+          if (q >= p) break;
+          p = q;
+        }
+        if (nt > 0) best3 = pbest;
+      }
       for (let pass = 0; pass < 2 && best < maxl; pass++) {
         let p: i32 = pass == 0 ? load<i32>(head2 + (<usize>h2 << 2)) : load<i32>(head + (<usize>h << 2));
         const pv = pass == 0 ? prev2 : prev;
@@ -93,6 +142,7 @@ export function findMatches(
         }
         if (pbest > best) best = pbest;
       }
+      if (best3 > best) best = best3;
       for (let k = 0; k < np && best < maxl; k++) {
         const d = load<i32>(probes + (<usize>k << 2));
         if (d > i || d >= WSIZE) continue;
@@ -133,6 +183,10 @@ export function findMatches(
     store<i32>(head + (<usize>h << 2), i);
     store<i32>(prev2 + (<usize>(i & WMASK) << 2), load<i32>(head2 + (<usize>h2 << 2)));
     store<i32>(head2 + (<usize>h2 << 2), i);
+    if (h3 >= 0) {
+      store<i32>(prev3 + (<usize>(i & WMASK) << 2), load<i32>(head3 + (<usize>h3 << 2)));
+      store<i32>(head3 + (<usize>h3 << 2), i);
+    }
   }
   store<i32>(off + (<usize>n << 2), cnt);
   return cnt;
