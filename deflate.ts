@@ -121,36 +121,38 @@ export function findMatchesJS(data: Uint8Array, chain: number, nice: number, pro
   return { off, len, dist };
 }
 
-/** Huffman code lengths limited to `limit` bits. */
+/** Optimal length-limited Huffman code lengths (package-merge). */
 export function huffLengths(freq: ArrayLike<number>, limit: number): Uint8Array {
   const n = freq.length;
   const out = new Uint8Array(n);
-  let f = Array.from(freq as ArrayLike<number>);
-  for (;;) {
-    const syms: number[] = [];
-    for (let i = 0; i < n; i++) if (f[i] > 0) syms.push(i);
-    if (syms.length === 0) return out;
-    if (syms.length === 1) { out[syms[0]] = 1; return out; }
-    // Two-queue Huffman.
-    syms.sort((a, b) => f[a] - f[b] || a - b);
-    const m = syms.length;
-    const w = new Float64Array(2 * m), parent = new Int32Array(2 * m);
-    for (let i = 0; i < m; i++) w[i] = f[syms[i]];
-    let a = 0, b = m, nxt = m;
-    const pick = () => (a < m && (b >= nxt || w[a] <= w[b]) ? a++ : b++);
-    for (; nxt < 2 * m - 1; nxt++) {
-      const x = pick(), y = pick();
-      w[nxt] = w[x] + w[y];
-      parent[x] = nxt; parent[y] = nxt;
+  const syms: number[] = [];
+  for (let i = 0; i < n; i++) if (freq[i] > 0) syms.push(i);
+  const m = syms.length;
+  if (m === 0) return out;
+  if (m === 1) { out[syms[0]] = 1; return out; }
+  syms.sort((a, b) => freq[a] - freq[b] || a - b);
+  const w = syms.map((s) => freq[s]);
+  type Item = { w: number; leaf: number; a: Item | null; b: Item | null };
+  const leaves: Item[] = w.map((x, i) => ({ w: x, leaf: i, a: null, b: null }));
+  let prev: Item[] = leaves.slice();
+  for (let lvl = 1; lvl < limit; lvl++) {
+    const pk: Item[] = [];
+    for (let i = 0; i + 1 < prev.length; i += 2) pk.push({ w: prev[i].w + prev[i + 1].w, leaf: -1, a: prev[i], b: prev[i + 1] });
+    const merged: Item[] = [];
+    let i = 0, j = 0;
+    while (i < m || j < pk.length) {
+      if (j >= pk.length || (i < m && leaves[i].w <= pk[j].w)) merged.push(leaves[i++]); else merged.push(pk[j++]);
     }
-    const depth = new Int32Array(2 * m);
-    let max = 0;
-    for (let i = 2 * m - 3; i >= 0; i--) { depth[i] = depth[parent[i]] + 1; }
-    for (let i = 0; i < m; i++) { out[syms[i]] = depth[i]; if (depth[i] > max) max = depth[i]; }
-    if (max <= limit) return out;
-    out.fill(0);
-    f = f.map((v) => (v > 0 ? (v >> 1) + 1 : 0));
+    prev = merged;
   }
+  const cnt = new Int32Array(m);
+  const stack: Item[] = prev.slice(0, 2 * m - 2);
+  while (stack.length) {
+    const it = stack.pop()!;
+    if (it.leaf >= 0) cnt[it.leaf]++; else { stack.push(it.a!); stack.push(it.b!); }
+  }
+  for (let i = 0; i < m; i++) out[syms[i]] = cnt[i];
+  return out;
 }
 
 /** Canonical codes (bit-reversed for LSB-first writing). */
@@ -205,35 +207,88 @@ function histograms(p: Parse, s: number, e: number, ll: Float64Array, dd: Float6
   ll[256] = 1;
 }
 
+const RLE_F = new Float64Array(140), RLE_K = new Int16Array(140);
+/** RLE tokens [sym, extra]* for runs [value, length]*: greedy (cl null) or cheapest under code lengths cl. */
+function rleTokens(runs: number[], cl: Uint8Array | null): number[] {
+  const toks: number[] = [];
+  const c = (s: number) => (cl![s] ? cl![s] : 9);
+  for (let q = 0; q < runs.length; q += 2) {
+    const v = runs[q];
+    let r = runs[q + 1];
+    if (!cl) {
+      if (v === 0) {
+        while (r >= 11) { const k = Math.min(r, 138); toks.push(18, k - 11); r -= k; }
+        if (r >= 3) { toks.push(17, r - 3); r = 0; }
+      } else {
+        toks.push(v, 0); r--;
+        while (r >= 3) { const k = Math.min(r, 6); toks.push(16, k - 3); r -= k; }
+      }
+      while (r-- > 0) toks.push(v, 0);
+      continue;
+    }
+    if (v !== 0) { toks.push(v, 0); r--; }
+    while (r > 0) {
+      // DP over a chunk of at most 138 (longer runs: take full chunks greedily).
+      const len = Math.min(r, v === 0 ? 138 : 138);
+      const F = RLE_F, K = RLE_K;
+      F[0] = 0;
+      const cv = c(v), c16 = c(16) + 2, c17 = c(17) + 3, c18 = c(18) + 7;
+      for (let j = 1; j <= len; j++) {
+        let bc = F[j - 1] + cv, bk = 1;
+        if (v === 0) {
+          for (let k = 3; k <= 10 && k <= j; k++) if (F[j - k] + c17 < bc) { bc = F[j - k] + c17; bk = k; }
+          for (let k = 11; k <= 138 && k <= j; k++) if (F[j - k] + c18 < bc) { bc = F[j - k] + c18; bk = k; }
+        } else {
+          for (let k = 3; k <= 6 && k <= j; k++) if (F[j - k] + c16 < bc) { bc = F[j - k] + c16; bk = k; }
+        }
+        F[j] = bc; K[j] = bk;
+      }
+      const seq: number[] = [];
+      for (let j = len; j > 0; j -= K[j]) seq.push(K[j]);
+      for (let t = seq.length - 1; t >= 0; t--) {
+        const k = seq[t];
+        if (k === 1) toks.push(v, 0);
+        else if (v === 0) toks.push(k <= 10 ? 17 : 18, k <= 10 ? k - 3 : k - 11);
+        else toks.push(16, k - 3);
+      }
+      r -= len;
+    }
+  }
+  return toks;
+}
+
 /** Header encoding of the code lengths: returns RLE tokens [sym, extra] and the header bit cost. */
 function headerOf(llLens: Uint8Array, dLens: Uint8Array) {
   let hlit = 286; while (hlit > 257 && llLens[hlit - 1] === 0) hlit--;
   let hdist = 30; while (hdist > 1 && dLens[hdist - 1] === 0) hdist--;
   const all = new Uint8Array(hlit + hdist);
   all.set(llLens.subarray(0, hlit)); all.set(dLens.subarray(0, hdist), hlit);
-  const toks: number[] = []; // pairs sym, extra
+  // Runs of equal lengths.
+  const runs: number[] = [];
   for (let i = 0; i < all.length;) {
     const v = all[i];
     let r = 1; while (i + r < all.length && all[i + r] === v) r++;
-    i += r;
-    if (v === 0) {
-      while (r >= 11) { const k = Math.min(r, 138); toks.push(18, k - 11); r -= k; }
-      if (r >= 3) { toks.push(17, r - 3); r = 0; }
-    } else {
-      toks.push(v, 0); r--;
-      while (r >= 3) { const k = Math.min(r, 6); toks.push(16, k - 3); r -= k; }
+    runs.push(v, r); i += r;
+  }
+  // Start with zlib-style greedy tokens, then alternate: code lengths from token counts <-> cheapest tokens for them.
+  let toks = rleTokens(runs, null);
+  let best: { toks: number[]; clLens: Uint8Array; hclen: number; bits: number } | null = null;
+  for (let it = 0; it < 3; it++) {
+    const cf = new Float64Array(19);
+    for (let i = 0; i < toks.length; i += 2) cf[toks[i]]++;
+    const clLens = huffLengths(cf, 7);
+    let hclen = 19; while (hclen > 4 && clLens[CL_ORDER[hclen - 1]] === 0) hclen--;
+    let bits = 5 + 5 + 4 + 3 * hclen;
+    for (let i = 0; i < toks.length; i += 2) {
+      const s = toks[i];
+      bits += clLens[s] + (s === 16 ? 2 : s === 17 ? 3 : s === 18 ? 7 : 0);
     }
-    while (r-- > 0) toks.push(v, 0);
+    if (!best || bits < best.bits) best = { toks, clLens, hclen, bits };
+    else break;
+    toks = rleTokens(runs, clLens);
   }
-  const cf = new Float64Array(19);
-  for (let i = 0; i < toks.length; i += 2) cf[toks[i]]++;
-  const clLens = huffLengths(cf, 7);
-  let hclen = 19; while (hclen > 4 && clLens[CL_ORDER[hclen - 1]] === 0) hclen--;
-  let bits = 5 + 5 + 4 + 3 * hclen;
-  for (let i = 0; i < toks.length; i += 2) {
-    const s = toks[i];
-    bits += clLens[s] + (s === 16 ? 2 : s === 17 ? 3 : s === 18 ? 7 : 0);
-  }
+  const { clLens, hclen, bits } = best!;
+  toks = best!.toks;
   return { hlit, hdist, hclen, toks, clLens, bits };
 }
 
