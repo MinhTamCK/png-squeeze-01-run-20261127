@@ -20,7 +20,7 @@ const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI 
 
 const BIAS = 0.3;
 // Match finder's third hash chain (12 bytes + pixel-run length): finds long repeats cheaply on true-colour images.
-const CHAIN3 = 512;
+const CHAIN3 = 256;
 const BPP3 = 3;
 const DEEP_Z = 90000, DEEP_CHAIN = 1024;
 const VARIANTS: number[] = [];
