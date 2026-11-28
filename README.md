@@ -12,7 +12,7 @@ It uses only Node 22 built-ins, with no dependencies.
    filters compressed by zlib after 32 KiB of context). Every candidate is weighed by zlib level 9.
 3. **Own deflate** (`deflate.ts`) on the winner:
    - Match finder: two hash chains, one keyed on 3 bytes plus the length of the run of equal bytes that follows,
-     so rows with the same structure chain together. It also probes the row-above and pixel distances directly.
+     so rows with the same structure chain together. It also probes the row-above (1..8 rows) and pixel distances directly.
    - Matches are cached for every position.
    - Parsing: an iterated shortest-path parse under an entropy cost model.
    - Blocks: recursive splitting, then an exact-cost merge pass, then re-parsing each block with its own
@@ -39,3 +39,4 @@ committed and loaded by `deflate.ts`, so no install step is needed to run. Rebui
   filter across a band preserves the byte-exact repeats of text and UI that per-row choice breaks.
 
 Merged with the encoder back-end improvements (package-merge Huffman lengths, DP code-length RLE header, extra split/refine rounds, RLE-smoothed code lengths, chain 384 on large inputs) on top of banded filtering.
+Large but very compressible true-colour images (text-heavy screens) use a longer chain (1024) since they are cheap to parse.
