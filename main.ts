@@ -15,6 +15,7 @@ const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const VERBOSE = !!process.env.SQUEEZE_VERBOSE;
 // Fixed work sizes (never the clock): about 12 s for a set of 8 on one CPU here.
 const SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
+
 const SMALL = { chain: 1024, iters: 4, blockIters: 4 }, LARGE = { chain: 256, iters: 3, blockIters: 4 };
 
 function squeeze(buf: Uint8Array): Uint8Array {
@@ -43,7 +44,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   cands.length = 0;
   collect();
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
-  const mine = zdeflate(raw, { ...(raw.length <= 1 << 20 ? SMALL : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
+  const mine = zdeflate(raw, { ...(raw.length <= 1 << 20 ? SMALL : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp], greedyMin: bpp >= 3 ? 8 : 0 });
   const bestZ = mine;
   if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', bestZ.length);
   return encodePng(width, height, best.form, new Uint8Array(bestZ.buffer, bestZ.byteOffset, bestZ.length));

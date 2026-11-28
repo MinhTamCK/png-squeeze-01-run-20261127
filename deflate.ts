@@ -419,7 +419,7 @@ function writeBlock(bw: BitWriter, p: Parse, s: number, e: number, last: boolean
   bw.write(llCodes[256], llLens[256]);
 }
 
-export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[] }
+export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[]; greedyMin?: number }
 
 /** zlib stream of data. */
 
@@ -489,15 +489,32 @@ function optimalParse(data: Uint8Array, m: Matches, s: number, e: number, llCost
   out.n = st + cntSyms;
 }
 
+/** Symbol counts of a greedy parse over the cached matches (longest match when at least `min` long). */
+function greedyStats(data: Uint8Array, m: Matches, ll: Float64Array, dd: Float64Array, min: number): void {
+  ll.fill(0); dd.fill(0);
+  const n = data.length;
+  for (let i = 0; i < n;) {
+    const b = m.off[i + 1];
+    const l = b > m.off[i] ? Math.min(m.len[b - 1], n - i) : 0;
+    if (l >= min) { ll[257 + LEN_CODE[l]]++; dd[distCode(m.dist[b - 1])]++; i += l; }
+    else { ll[data[i]]++; i++; }
+  }
+  ll[256] = 1;
+}
+
 export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Array {
   const n = data.length;
   m ??= findMatches(data, o.chain, o.nice, o.probes);
   const llCost = new Float64Array(286), dCost = new Float64Array(30);
-  // Initial costs: roughly the fixed code with cheaper matches.
-  for (let i = 0; i < 286; i++) llCost[i] = i < 256 ? 8 : 7;
-  for (let i = 0; i < 30; i++) dCost[i] = 5;
   const mk = (): Parse => ({ lit: new Uint16Array(n + 1), dist: new Uint16Array(n + 1), n: 0 });
   const ll = new Float64Array(286), dd = new Float64Array(30);
+  // Initial costs: the statistics of a greedy parse that ignores short matches (on photo-like RGB data this starts
+  // the iteration nearer a good optimum), or roughly the fixed code with cheaper matches.
+  if (o.greedyMin) { greedyStats(data, m, ll, dd, o.greedyMin); costsFrom(ll, dd, llCost, dCost); }
+  else {
+    for (let i = 0; i < 286; i++) llCost[i] = i < 256 ? 8 : 7;
+    for (let i = 0; i < 30; i++) dCost[i] = 5;
+  }
   let bestBits = Infinity;
   // Two parse buffers: the best so far and the one being written.
   let best = mk(), q = mk();
