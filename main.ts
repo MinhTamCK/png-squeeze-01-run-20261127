@@ -33,7 +33,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   if (brute && best.form.bpp >= 3 && brute.z <= best.z * 1.03) best = brute;
   let bestZ: Uint8Array = deflateSync(best.raw, { level: 9, memLevel: 9 });
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
-  const mine = zdeflate(best.raw, { ...(best.raw.length <= 1 << 20 ? { chain: 1024, iters: 5 } : { chain: 256, iters: 3 }), nice: 1 << 20, blockIters: 2, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
+  const mine = zdeflate(best.raw, { ...(best.raw.length <= 1 << 20 ? { chain: 1024, iters: 5, blockIters: 5 } : { chain: 256, iters: 3, blockIters: 4 }), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
   if (mine.length < bestZ.length) bestZ = mine;
   if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', bestZ.length);
   return encodePng(width, height, best.form, new Uint8Array(bestZ.buffer, bestZ.byteOffset, bestZ.length));
