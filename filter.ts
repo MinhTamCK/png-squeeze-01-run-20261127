@@ -20,7 +20,11 @@ function entropyCost(b: Uint8Array, hist: Int32Array): number {
 
 export type Choice = number | 'minsum' | 'entropy' | 'brute' | 'band';
 
-export function filtered(samples: Uint8Array, width: number, height: number, bpp: number, choice: Choice, bruteLevel = 6, ctx = 32768): Uint8Array {
+/**
+ * `bias` > 0: brute force, but a filter other than type 0 must deflate `bias` (a fraction) smaller than type 0 to be
+ * picked. For images where no filter beats type 0 overall (flat UI, text): keeps runs of rows under type 0 repeating.
+ */
+export function filtered(samples: Uint8Array, width: number, height: number, bpp: number, choice: Choice, bruteLevel = 6, ctx = 32768, bias = 0): Uint8Array {
   const stride = width * bpp;
   const raw = new Uint8Array(height * (stride + 1));
   const trial = Array.from({ length: 5 }, () => new Uint8Array(stride + 1));
@@ -44,6 +48,7 @@ export function filtered(samples: Uint8Array, width: number, height: number, bpp
       if (choice === 'minsum') cost = signedSum(tr.subarray(1));
       else if (choice === 'entropy') cost = entropyCost(tr.subarray(1), hist);
       else cost = deflateSync(tr, before.length ? { level: bruteLevel, memLevel: 9, dictionary: before } : { level: bruteLevel, memLevel: 9 }).length;
+      if (t > 0) cost *= 1 + bias;
       if (cost < best) { best = cost; type = t; }
     }
     raw.set(trial[type], at);

@@ -18,6 +18,7 @@ const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 const R = 2, RI = 1; // small inputs: two extra split/refine rounds (cheap); large inputs: one (time gate)
 const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: 384, iters: 3, blockIters: 4, rounds: 1, roundIters: RI };
 
+const BIAS = 0.3;
 const DEEP_Z = 90000, DEEP_CHAIN = 1024;
 const VARIANTS: number[] = [];
 
@@ -55,6 +56,14 @@ function squeeze(buf: Uint8Array): Uint8Array {
   // optimal parser exploits better than zlib: take the bands over a fixed filter only on clear zlib evidence.
   if (band && band.z <= best.z * (best === brute ? 1 : 0.985)) best = band;
   else if (brute && best.form.bpp >= 3 && brute.z <= best.z * 1.03) best = brute;
+  // Filter 0 beat the per-row brute force: rows of text and flat UI repeat best unfiltered. Brute force again, but
+  // let another filter take a row only when it is clearly (BIAS) smaller: the gradients and shadow edges.
+  if (best.choice === 0 && brute && best.form.ct !== 3) {
+    const raw = filtered(best.form.samples, width, height, best.form.bpp, 'brute', 9, BRUTE_CTX, BIAS);
+    const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(best.form);
+    if (VERBOSE) console.error(best.form.name, 'bias', z);
+    if (z < best.z) best = { form: best.form, choice: 'brute', raw, z };
+  }
   const raw = best.raw!;
   cands.length = 0;
   collect();
