@@ -7,7 +7,7 @@ import { deflateSync } from 'node:zlib';
 import { decode, encodePng, formsOf, chunkOverhead } from './png.ts';
 import type { Form } from './png.ts';
 import { filtered, banded } from './filter.ts';
-import { zdeflate } from './deflate.ts';
+import { zdeflate, findMatches } from './deflate.ts';
 import type { Choice } from './filter.ts';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
@@ -15,8 +15,10 @@ const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const VERBOSE = !!process.env.SQUEEZE_VERBOSE;
 // Fixed work sizes (never the clock): about 12 s for a set of 8 on one CPU here.
 const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
+const R = 1, RI = 1; // one extra split/refine round with one reparse per block
+const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: 256, iters: 3, blockIters: 4, rounds: R, roundIters: RI };
 
-const SMALL = { chain: 1024, iters: 4, blockIters: 4 }, LARGE = { chain: 256, iters: 3, blockIters: 4 };
+const VARIANTS: number[] = [];
 
 function squeeze(buf: Uint8Array): Uint8Array {
   const img = decode(buf);
@@ -25,7 +27,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const cands: { form: Form; choice: Choice; raw: Uint8Array | null; z: number }[] = [];
   let top = Infinity;
   for (const form of forms) {
-    const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' ? [0, 'brute'] : [0]) : [0, 1, 2, 4, 'entropy', 'brute'];
+    const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' ? [0, 'brute'] : [0]) : [0, 'brute']; // 1, 2, 4 and entropy never won on any eval image
     for (const choice of choices) {
       const raw = filtered(form.samples, width, height, form.bpp, choice, BRUTE_LEVEL, BRUTE_CTX);
       const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(form);
@@ -56,7 +58,15 @@ function squeeze(buf: Uint8Array): Uint8Array {
   cands.length = 0;
   collect();
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
-  const mine = zdeflate(raw, { ...(raw.length <= 1 << 20 ? SMALL : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp], greedyMin: bpp >= 3 ? 8 : 0 });
+  const small = raw.length <= 1 << 20;
+  const o = { ...(small ? SMALL : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp], greedyMin: bpp >= 3 ? 8 : 0 };
+  const m = findMatches(raw, o.chain, o.nice, o.probes);
+  let mine = zdeflate(raw, o, m);
+  // Small inputs are cheap: also try other split granularities on the same matches, keep the smallest.
+  if (small) for (const minSyms of VARIANTS) {
+    const z = zdeflate(raw, { ...o, minSyms }, m);
+    if (z.length < mine.length) mine = z;
+  }
   const bestZ = mine;
   if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', bestZ.length);
   return encodePng(width, height, best.form, new Uint8Array(bestZ.buffer, bestZ.byteOffset, bestZ.length));

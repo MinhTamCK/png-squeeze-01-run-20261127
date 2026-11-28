@@ -22,7 +22,7 @@ function distCode(d: number): number {
 }
 
 const WSIZE = 32768;
-const BUCKET_TOPS = LEN_BASE.slice(1).map((b) => b - 1).concat([257]);
+const BUCKET_TOPS = Int32Array.from(LEN_BASE.slice(1).map((b) => b - 1).concat([257]));
 const PROBE_SKIP = true;
 const MAXLEN = 258;
 
@@ -316,7 +316,7 @@ function estBits(ll: Float64Array, dd: Float64Array): number {
 }
 
 /** Recursive block splitting on symbol indices; returns boundaries [0, ..., n]. */
-function splitBlocks(p: Parse, minSyms: number): number[] {
+function splitBlocks(p: Parse, minSyms: number, init: number[] = [0, p.n]): number[] {
   const ll = new Float64Array(286), dd = new Float64Array(30);
   const L = new Float64Array(286), LD = new Float64Array(30), R = new Float64Array(286), RD = new Float64Array(30);
   const out: number[] = [0];
@@ -346,7 +346,7 @@ function splitBlocks(p: Parse, minSyms: number): number[] {
     rec(s, best, depth + 1);
     rec(best, e, depth + 1);
   };
-  rec(0, p.n, 0);
+  for (let k = 0; k + 1 < init.length; k++) rec(init[k], init[k + 1], 0);
   // Merge neighbours while one block is exactly cheaper than the two.
   const cost = (a: number, b: number) => { histograms(p, a, b, ll, dd); return blockBits(ll, dd); };
   const bs = out;
@@ -379,19 +379,26 @@ export function optimalParseJS(data: Uint8Array, m: Matches, s: number, e: numbe
   for (let l = 3; l <= 258; l++) { const c = LEN_CODE[l]; lenCost[l] = llCost[257 + c] + LEN_EXTRA[c]; }
   const LIM = 32;
   const T0 = BUCKET_TOPS.findIndex((l) => l > LIM);
+  const mo = m.off, ml = m.len, md = m.dist;
+  const dTot = new Float64Array(30);
+  for (let c = 0; c < 30; c++) dTot[c] = dCost[c] + DIST_EXTRA[c];
+  const litCost = new Float64Array(256);
+  for (let c = 0; c < 256; c++) litCost[c] = llCost[c];
+  const NB = BUCKET_TOPS.length;
+  let a = mo[s];
   for (let i = 0; i < n; i++) {
     const ci = cost[i];
-    const lc = ci + llCost[data[s + i]];
+    const lc = ci + litCost[data[s + i]];
     if (lc < cost[i + 1]) { cost[i + 1] = lc; fromLen[i + 1] = 1; fromDist[i + 1] = 0; }
-    const a = m.off[s + i], b = m.off[s + i + 1];
+    const b = mo[s + i + 1];
     let lo = 3;
+    const room = n - i;
     for (let k = a; k < b; k++) {
-      let hi = m.len[k];
-      const d = m.dist[k];
-      if (i + hi > n) hi = n - i;
+      let hi = ml[k];
+      if (hi > room) hi = room;
       if (hi < lo) continue;
-      const dc = distCode(d);
-      const base = ci + dCost[dc] + DIST_EXTRA[dc];
+      const d = md[k];
+      const base = ci + dTot[distCode(d)];
       const top = hi > LIM ? LIM : hi;
       for (let l = lo; l <= top; l++) {
         const c = base + lenCost[l];
@@ -399,7 +406,7 @@ export function optimalParseJS(data: Uint8Array, m: Matches, s: number, e: numbe
       }
       if (hi > LIM) {
         // Past LIM only the top length of each length code (same cost through the code) and the full length.
-        for (let t = T0; t < BUCKET_TOPS.length; t++) {
+        for (let t = T0; t < NB; t++) {
           const l = BUCKET_TOPS[t];
           if (l >= hi) break;
           if (l < lo) continue;
@@ -411,6 +418,7 @@ export function optimalParseJS(data: Uint8Array, m: Matches, s: number, e: numbe
       }
       lo = hi + 1;
     }
+    a = b;
   }
   // Backtrack.
   let cntSyms = 0;
@@ -474,7 +482,43 @@ function writeBlock(bw: BitWriter, p: Parse, s: number, e: number, last: boolean
   bw.write(llCodes[256], llLens[256]);
 }
 
-export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[]; greedyMin?: number }
+export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[]; rounds?: number; roundIters?: number; minSyms?: number; greedyMin?: number }
+
+/** Re-parse each block [bounds] of p with its own statistics, keeping the best parse of each. */
+function refine(data: Uint8Array, m: Matches, p: Parse, bounds: number[], iters: number, llCost: Float64Array, dCost: Float64Array): [Parse, number[]] {
+  const ll = new Float64Array(286), dd = new Float64Array(30);
+  // Map symbol boundaries to data offsets.
+  const symToPos: number[] = [];
+  {
+    let pos = 0, k = 0;
+    for (let i = 0; i <= p.n; i++) {
+      while (k < bounds.length && bounds[k] === i) { symToPos.push(pos); k++; }
+      if (i < p.n) pos += p.dist[i] === 0 ? 1 : p.lit[i];
+    }
+  }
+  const fin: Parse = { lit: new Uint16Array(data.length + 1), dist: new Uint16Array(data.length + 1), n: 0 };
+  const finBounds = [0];
+  for (let b = 0; b + 1 < symToPos.length; b++) {
+    const s = symToPos[b], e = symToPos[b + 1];
+    if (e <= s) continue;
+    histograms(p, bounds[b], bounds[b + 1], ll, dd);
+    let bb = blockBits(ll, dd);
+    const startN = fin.n;
+    let bestLit = p.lit.subarray(bounds[b], bounds[b + 1]), bestDist = p.dist.subarray(bounds[b], bounds[b + 1]);
+    costsFrom(ll, dd, llCost, dCost);
+    for (let it = 0; it < iters; it++) {
+      const q: Parse = { lit: new Uint16Array(e - s + 1), dist: new Uint16Array(e - s + 1), n: 0 };
+      optimalParse(data, m, s, e, llCost, dCost, q);
+      histograms(q, 0, q.n, ll, dd);
+      const bits = blockBits(ll, dd);
+      if (bits < bb) { bb = bits; bestLit = q.lit.subarray(0, q.n); bestDist = q.dist.subarray(0, q.n); }
+      costsFrom(ll, dd, llCost, dCost);
+    }
+    fin.lit.set(bestLit, startN); fin.dist.set(bestDist, startN); fin.n = startN + bestLit.length;
+    finBounds.push(fin.n);
+  }
+  return [fin, finBounds];
+}
 
 /** zlib stream of data. */
 
@@ -584,37 +628,11 @@ export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Ar
   let p = best;
   q = null as unknown as Parse;
   // Split, then refine each block with its own statistics.
-  const bounds = splitBlocks(p, 512);
-  // Map symbol boundaries to data offsets.
-  const symToPos: number[] = [];
-  {
-    let pos = 0, k = 0;
-    for (let i = 0; i <= p.n; i++) {
-      while (k < bounds.length && bounds[k] === i) { symToPos.push(pos); k++; }
-      if (i < p.n) pos += p.dist[i] === 0 ? 1 : p.lit[i];
-    }
-  }
-  const fin = mk();
-  const finBounds = [0];
-  for (let b = 0; b + 1 < symToPos.length; b++) {
-    const s = symToPos[b], e = symToPos[b + 1];
-    if (e <= s) continue;
-    histograms(p, bounds[b], bounds[b + 1], ll, dd);
-    let bb = blockBits(ll, dd);
-    const startN = fin.n;
-    // current best for this block = the existing symbols
-    let bestLit = p.lit.slice(bounds[b], bounds[b + 1]), bestDist = p.dist.slice(bounds[b], bounds[b + 1]);
-    costsFrom(ll, dd, llCost, dCost);
-    for (let it = 0; it < o.blockIters; it++) {
-      const q: Parse = { lit: new Uint16Array(e - s + 1), dist: new Uint16Array(e - s + 1), n: 0 };
-      optimalParse(data, m, s, e, llCost, dCost, q);
-      histograms(q, 0, q.n, ll, dd);
-      const bits = blockBits(ll, dd);
-      if (bits < bb) { bb = bits; bestLit = q.lit.slice(0, q.n); bestDist = q.dist.slice(0, q.n); }
-      costsFrom(ll, dd, llCost, dCost);
-    }
-    fin.lit.set(bestLit, startN); fin.dist.set(bestDist, startN); fin.n = startN + bestLit.length;
-    finBounds.push(fin.n);
+  const bounds = splitBlocks(p, o.minSyms ?? 512);
+  let [fin, finBounds] = refine(data, m, p, bounds, o.blockIters, llCost, dCost);
+  for (let r = 0; r < (o.rounds ?? 0); r++) {
+    const b2 = splitBlocks(fin, o.minSyms ?? 512, finBounds);
+    [fin, finBounds] = refine(data, m, fin, b2, o.roundIters ?? 1, llCost, dCost);
   }
   const bw = new BitWriter();
   bw.write(0x78, 8); bw.write(0xda, 8);
