@@ -66,7 +66,7 @@ export function findMatches(data: Uint8Array, chain: number, nice: number, probe
       for (let pass = 0; pass < 2 && best < maxl; pass++) {
         let p = pass === 0 ? head2[h2] : head[h];
         const pv = pass === 0 ? prev2 : prev;
-        let steps = pass === 0 ? chain : chain;
+        let steps = pass === 0 ? chain : chain >> 4;
         let pbest = 2;
         while (p > lim && p >= 0 && steps-- > 0) {
           if (data[p + pbest] === data[i + pbest]) {
