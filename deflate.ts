@@ -685,6 +685,7 @@ export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Ar
     const b2 = splitBlocks(fin, o.minSyms ?? 512, finBounds);
     [fin, finBounds] = refine(data, m, fin, b2, o.roundIters ?? 1, llCost, dCost);
   }
+  (globalThis as any).__P = { fin, finBounds, llCost, dCost };
   const bw = new BitWriter();
   bw.write(0x78, 8); bw.write(0xda, 8);
   for (let b = 0; b + 1 < finBounds.length; b++) writeBlock(bw, fin, finBounds[b], finBounds[b + 1], b + 2 === finBounds.length);

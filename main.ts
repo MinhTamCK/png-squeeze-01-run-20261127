@@ -59,7 +59,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   collect();
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
   const small = raw.length <= 1 << 20;
-  const o = { ...(small ? SMALL : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp], greedyMin: bpp >= 3 ? 8 : 0 };
+  const o = { ...(small ? SMALL : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512 };
   const m = findMatches(raw, o.chain, o.nice, o.probes);
   let mine = zdeflate(raw, o, m);
   // Small inputs are cheap: also try other split granularities on the same matches, keep the smallest.
