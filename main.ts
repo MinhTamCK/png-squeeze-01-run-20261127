@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { decode, encodePng, formsOf, chunkOverhead } from './png.ts';
 import type { Form } from './png.ts';
-import { filtered } from './filter.ts';
+import { filtered, banded } from './filter.ts';
 import { zdeflate } from './deflate.ts';
 import type { Choice } from './filter.ts';
 
@@ -14,7 +14,7 @@ const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const VERBOSE = !!process.env.SQUEEZE_VERBOSE;
 // Fixed work sizes (never the clock): about 12 s for a set of 8 on one CPU here.
-const SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
+const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 
 const SMALL = { chain: 1024, iters: 4, blockIters: 4 }, LARGE = { chain: 256, iters: 3, blockIters: 4 };
 
@@ -35,11 +35,23 @@ function squeeze(buf: Uint8Array): Uint8Array {
       if (VERBOSE) console.error(form.name, choice, z);
     }
   }
+  // Banded filtering for the true-colour forms, built from the brute-force rows.
+  for (const c of [...cands]) {
+    if (c.choice !== 'brute' || c.form.bpp < 3 || !c.raw) continue;
+    const raw = banded(c.form.samples, width, height, c.form.bpp, c.raw, BAND);
+    const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(c.form);
+    cands.push({ form: c.form, choice: 'band', raw, z });
+    if (VERBOSE) console.error(c.form.name, 'band', z);
+  }
   cands.sort((a, b) => a.z - b.z);
   // The optimal parser favours brute-force filtering over what zlib ranks it: prefer it when close.
-  let best = cands[0];
+  let best = cands.find((c) => c.choice !== 'band')!;
   const brute = cands.find((c) => c.choice === 'brute' && c.form === best.form);
-  if (brute && best.form.bpp >= 3 && brute.z <= best.z * 1.03) best = brute;
+  const band = cands.find((c) => c.choice === 'band' && c.form === best.form);
+  // Mixing filters by band breaks the long exact repeats a single fixed filter keeps (UI-heavy images), which the
+  // optimal parser exploits better than zlib: take the bands over a fixed filter only on clear zlib evidence.
+  if (band && band.z <= best.z * (best === brute ? 1 : 0.985)) best = band;
+  else if (brute && best.form.bpp >= 3 && brute.z <= best.z * 1.03) best = brute;
   const raw = best.raw!;
   cands.length = 0;
   collect();

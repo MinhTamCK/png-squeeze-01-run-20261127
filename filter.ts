@@ -18,7 +18,7 @@ function entropyCost(b: Uint8Array, hist: Int32Array): number {
   return e;
 }
 
-export type Choice = number | 'minsum' | 'entropy' | 'brute';
+export type Choice = number | 'minsum' | 'entropy' | 'brute' | 'band';
 
 export function filtered(samples: Uint8Array, width: number, height: number, bpp: number, choice: Choice, bruteLevel = 6, ctx = 32768): Uint8Array {
   const stride = width * bpp;
@@ -47,6 +47,28 @@ export function filtered(samples: Uint8Array, width: number, height: number, bpp
       if (cost < best) { best = cost; type = t; }
     }
     raw.set(trial[type], at);
+  }
+  return raw;
+}
+
+/**
+ * Banded filtering: split the rows into bands of `band` rows and give each band whichever of the candidate filterings
+ * (the per-row brute-force one, or one filter type for every row) deflates smallest after the bands already chosen.
+ * A run of rows under one filter keeps text and UI repeating byte for byte, which per-row choice breaks up.
+ */
+export function banded(samples: Uint8Array, width: number, height: number, bpp: number, brute: Uint8Array, band = 16, level = 6, ctx = 32768): Uint8Array {
+  const rl = width * bpp + 1;
+  const cands = [brute, ...[0, 1, 2, 3, 4].map((t) => filtered(samples, width, height, bpp, t))];
+  const raw = new Uint8Array(brute);
+  for (let y = 0; y < height; y += band) {
+    const at = y * rl, end = Math.min(height, y + band) * rl;
+    const before = raw.subarray(Math.max(0, at - ctx), at);
+    let best = Infinity, pick = 0;
+    for (let c = 0; c < cands.length; c++) {
+      const n = deflateSync(cands[c].subarray(at, end), before.length ? { level, memLevel: 9, dictionary: before } : { level, memLevel: 9 }).length;
+      if (n < best) { best = n; pick = c; }
+    }
+    raw.set(cands[pick].subarray(at, end), at);
   }
   return raw;
 }
