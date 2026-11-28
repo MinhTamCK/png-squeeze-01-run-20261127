@@ -15,7 +15,7 @@ const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const VERBOSE = !!process.env.SQUEEZE_VERBOSE;
 // Fixed work sizes (never the clock): about 12 s for a set of 8 on one CPU here.
 const SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
-const SMALL = { chain: 1024, iters: 4, blockIters: 4 }, LARGE = { chain: 128, iters: 2, blockIters: 3 };
+const SMALL = { chain: 1024, iters: 4, blockIters: 4 }, LARGE = { chain: 256, iters: 3, blockIters: 4 };
 
 function squeeze(buf: Uint8Array): Uint8Array {
   const img = decode(buf);
