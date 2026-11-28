@@ -28,3 +28,8 @@ about 12 s on one core.
 MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 (defaults: `/input` and `/output`). Practice-set score with the kit's local grader: 777,020 (house baseline 420,399).
+
+## WebAssembly hot loops
+`wasm/hot.ts` (AssemblyScript) holds the match finder and the optimal-parse DP; the compiled `wasm/hot.wasm` is
+committed and loaded by `deflate.ts`, so no install step is needed to run. Rebuild with
+`npm i && npx asc wasm/hot.ts -O3 --runtime stub --noAssert -o wasm/hot.wasm`.
