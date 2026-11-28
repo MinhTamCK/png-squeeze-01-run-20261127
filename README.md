@@ -33,3 +33,7 @@ MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
 `wasm/hot.ts` (AssemblyScript) holds the match finder and the optimal-parse DP; the compiled `wasm/hot.wasm` is
 committed and loaded by `deflate.ts`, so no install step is needed to run. Rebuild with
 `npm i && npx asc wasm/hot.ts -O3 --runtime stub --noAssert -o wasm/hot.wasm`.
+
+- Banded filtering: rows are grouped in bands of 16; each band takes either the per-row brute-force filters or one
+  fixed filter for all its rows, whichever zlib (with the previous 32 KB as dictionary) finds smallest. Keeping one
+  filter across a band preserves the byte-exact repeats of text and UI that per-row choice breaks.
