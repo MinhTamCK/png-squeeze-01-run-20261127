@@ -71,7 +71,9 @@ export function findMatches(
         let steps: i32 = pass == 0 ? chain : chain >> 4;
         let pbest: i32 = 2;
         while (p > lim && p >= 0 && steps-- > 0) {
-          if (load<u8>(data + p + pbest) == load<u8>(data + i + pbest)) {
+          if (pbest >= 3
+            ? load<u32>(data + p + pbest - 3) == load<u32>(data + i + pbest - 3) && load<u16>(data + p) == load<u16>(data + i)
+            : ((load<u32>(data + p) ^ load<u32>(data + i)) & 0xffffff) == 0) {
             let l: i32 = 0;
             if (load<u8>(data + p) == c0) {
               const sp = sameAt(same, p);
