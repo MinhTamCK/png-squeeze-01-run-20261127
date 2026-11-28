@@ -1,0 +1,30 @@
+# png-squeeze-01-run-20261127
+
+Lossless PNG re-encoder for the png-squeeze bounty. For each `/input/<id>/image.png` it writes the
+smallest PNG it can find to `/output/<id>/image.png`, keeping every pixel's four channels exact.
+It uses only Node 22 built-ins, with no dependencies.
+
+## How it works
+1. **Colour-type reduction** (`png.ts`): a palette (type 3, transparent entries first so tRNS stays short) when
+   there are at most 256 colours, grey (0) or grey+alpha (4) when every pixel is grey, RGB (2) when opaque, a tRNS
+   colour key when exactly one fully transparent value exists, otherwise RGBA (6).
+2. **Filter screen** (`filter.ts`): fixed filters, per-row entropy, and per-row brute force (each row's five
+   filters compressed by zlib after 32 KiB of context). Every candidate is weighed by zlib level 9.
+3. **Own deflate** (`deflate.ts`) on the winner:
+   - Match finder: two hash chains, one keyed on 3 bytes plus the length of the run of equal bytes that follows,
+     so rows with the same structure chain together. It also probes the row-above and pixel distances directly.
+   - Matches are cached for every position.
+   - Parsing: an iterated shortest-path parse under an entropy cost model.
+   - Blocks: recursive splitting, then an exact-cost merge pass, then re-parsing each block with its own
+     statistics.
+   - Output: dynamic Huffman blocks with length-limited codes.
+   The smaller of this and zlib's stream is kept.
+
+Everything is deterministic: work is bounded by fixed parameters, never by the clock. The full set of 8 takes
+about 30 s on one core.
+
+## Run
+```
+MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
+```
+(defaults: `/input` and `/output`). Practice-set score with the kit's local grader: 778,240 (house baseline 420,399).

@@ -305,11 +305,14 @@ function splitBlocks(p: Parse, minSyms: number): number[] {
   return bs;
 }
 
+let scratch = { cost: new Float64Array(0), fromLen: new Uint16Array(0), fromDist: new Uint16Array(0) };
+
 /** Shortest-path parse of data[s..e) given per-symbol costs. */
 function optimalParse(data: Uint8Array, m: Matches, s: number, e: number, llCost: Float64Array, dCost: Float64Array, out: Parse): void {
   const n = e - s;
-  const cost = new Float64Array(n + 1).fill(Infinity);
-  const fromLen = new Uint16Array(n + 1), fromDist = new Uint16Array(n + 1);
+  if (scratch.cost.length < n + 1) scratch = { cost: new Float64Array(n + 1), fromLen: new Uint16Array(n + 1), fromDist: new Uint16Array(n + 1) };
+  const { cost, fromLen, fromDist } = scratch;
+  cost.fill(Infinity, 0, n + 1);
   cost[0] = 0;
   const lenCost = new Float64Array(259);
   for (let l = 3; l <= 258; l++) { const c = LEN_CODE[l]; lenCost[l] = llCost[257 + c] + LEN_EXTRA[c]; }
@@ -412,20 +415,20 @@ export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Ar
   for (let i = 0; i < 286; i++) llCost[i] = i < 256 ? 8 : 7;
   for (let i = 0; i < 30; i++) dCost[i] = 5;
   const mk = (): Parse => ({ lit: new Uint16Array(n + 1), dist: new Uint16Array(n + 1), n: 0 });
-  let p = mk();
   const ll = new Float64Array(286), dd = new Float64Array(30);
   let bestBits = Infinity;
-  let best = p;
+  // Two parse buffers: the best so far and the one being written.
+  let best = mk(), q = mk();
   for (let it = 0; it < o.iters; it++) {
-    const q = mk();
+    q.n = 0;
     optimalParse(data, m, 0, n, llCost, dCost, q);
     histograms(q, 0, q.n, ll, dd);
     const bits = blockBits(ll, dd);
-    if (bits < bestBits) { bestBits = bits; best = q; }
     costsFrom(ll, dd, llCost, dCost);
-    p = q;
+    if (bits < bestBits) { bestBits = bits; const t = best; best = q; q = t; }
   }
-  p = best;
+  let p = best;
+  q = null as unknown as Parse;
   // Split, then refine each block with its own statistics.
   const bounds = splitBlocks(p, 512);
   // Map symbol boundaries to data offsets.

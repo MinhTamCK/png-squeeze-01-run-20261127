@@ -1,6 +1,8 @@
 // png-squeeze entry: re-encode each screenshot losslessly as small as possible.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { decode, encodePng, formsOf, chunkOverhead } from './png.ts';
 import type { Form } from './png.ts';
@@ -16,13 +18,16 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const img = decode(buf);
   const { width, height } = img;
   const forms = formsOf(img.rgba);
-  const cands: { form: Form; choice: Choice; raw: Uint8Array; z: number }[] = [];
+  const cands: { form: Form; choice: Choice; raw: Uint8Array | null; z: number }[] = [];
+  let top = Infinity;
   for (const form of forms) {
     const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' ? [0, 'brute'] : [0]) : [0, 1, 2, 4, 'entropy', 'brute'];
     for (const choice of choices) {
       const raw = filtered(form.samples, width, height, form.bpp, choice);
       const z = deflateSync(raw, { level: 9, memLevel: 9 }).length + chunkOverhead(form);
-      cands.push({ form, choice, raw, z });
+      // Keep filtered data only for the best so far and for brute-force trials (memory is tight).
+      if (z < top) { top = z; for (const c of cands) if (c.choice !== 'brute') c.raw = null; }
+      cands.push({ form, choice, raw: z <= top || choice === 'brute' ? raw : null, z });
       if (VERBOSE) console.error(form.name, choice, z);
     }
   }
@@ -31,17 +36,33 @@ function squeeze(buf: Uint8Array): Uint8Array {
   let best = cands[0];
   const brute = cands.find((c) => c.choice === 'brute' && c.form === best.form);
   if (brute && best.form.bpp >= 3 && brute.z <= best.z * 1.03) best = brute;
-  let bestZ: Uint8Array = deflateSync(best.raw, { level: 9, memLevel: 9 });
+  const raw = best.raw!;
+  cands.length = 0;
+  collect();
+  let bestZ: Uint8Array = deflateSync(raw, { level: 9, memLevel: 9 });
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
-  const mine = zdeflate(best.raw, { ...(best.raw.length <= 1 << 20 ? { chain: 1024, iters: 5, blockIters: 5 } : { chain: 256, iters: 3, blockIters: 4 }), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
+  const mine = zdeflate(raw, { ...(raw.length <= 1 << 20 ? { chain: 1024, iters: 5, blockIters: 5 } : { chain: 256, iters: 3, blockIters: 4 }), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
   if (mine.length < bestZ.length) bestZ = mine;
   if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', bestZ.length);
   return encodePng(width, height, best.form, new Uint8Array(bestZ.buffer, bestZ.byteOffset, bestZ.length));
 }
 
+function collect(): void { (globalThis as { gc?: () => void }).gc?.(); }
+
+function run(): void {
 for (const id of readdirSync(I).sort()) {
   const out = squeeze(new Uint8Array(readFileSync(join(I, id, 'image.png'))));
   mkdirSync(join(O, id), { recursive: true });
   writeFileSync(join(O, id, 'image.png'), out);
   if (VERBOSE) console.error(id, out.length);
+  collect();
+}
+}
+
+// Memory is capped at 512 MB and this work makes large short-lived buffers: run under --expose-gc so garbage can
+// be collected between images. Falls back to running here if the child cannot be started.
+if (typeof (globalThis as { gc?: unknown }).gc === 'function') run();
+else {
+  const r = spawnSync(process.execPath, ['--expose-gc', fileURLToPath(import.meta.url)], { stdio: 'inherit' });
+  if (r.error || r.status !== 0) run();
 }
