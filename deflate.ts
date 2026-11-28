@@ -354,7 +354,17 @@ function optimalParse(data: Uint8Array, m: Matches, s: number, e: number, llCost
   out.n = st + cntSyms;
 }
 
+const ENTROPY_COSTS = true;
 function costsFrom(ll: Float64Array, dd: Float64Array, llCost: Float64Array, dCost: Float64Array): void {
+  if (ENTROPY_COSTS) {
+    let tl = 0, td = 0;
+    for (let i = 0; i < 286; i++) tl += ll[i];
+    for (let i = 0; i < 30; i++) td += dd[i];
+    const lt = Math.log2(tl), ldt = Math.log2(Math.max(td, 1));
+    for (let i = 0; i < 286; i++) llCost[i] = ll[i] ? Math.min(15, lt - Math.log2(ll[i])) : Math.min(15, lt + 1);
+    for (let i = 0; i < 30; i++) dCost[i] = dd[i] ? Math.min(15, ldt - Math.log2(dd[i])) : Math.min(15, ldt + 1);
+    return;
+  }
   const llL = huffLengths(ll, 15), dL = huffLengths(dd, 15);
   // Unused symbols get a pessimistic but finite cost so the parse may still use them.
   for (let i = 0; i < 286; i++) llCost[i] = llL[i] || 15;

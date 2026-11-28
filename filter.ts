@@ -20,7 +20,7 @@ function entropyCost(b: Uint8Array, hist: Int32Array): number {
 
 export type Choice = number | 'minsum' | 'entropy' | 'brute';
 
-export function filtered(samples: Uint8Array, width: number, height: number, bpp: number, choice: Choice, bruteLevel = 4): Uint8Array {
+export function filtered(samples: Uint8Array, width: number, height: number, bpp: number, choice: Choice, bruteLevel = 6): Uint8Array {
   const stride = width * bpp;
   const raw = new Uint8Array(height * (stride + 1));
   const trial = Array.from({ length: 5 }, () => new Uint8Array(stride + 1));
