@@ -40,7 +40,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   cands.sort((a, b) => a.z - b.z);
   // Banded filtering, built from the brute-force rows of the best true-colour form only (time is tight).
   const top0 = cands[0], seed = cands.find((c) => c.choice === 'brute' && c.form === top0.form);
-  if (seed && seed.raw && seed.form.bpp >= 3) {
+  if (seed && seed.raw && (seed.form.bpp >= 3 || seed.form.ct === 0)) {
     const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4]);
     const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form);
     cands.push({ form: seed.form, choice: 'band', raw, z });
