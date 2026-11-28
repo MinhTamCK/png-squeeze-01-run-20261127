@@ -264,7 +264,7 @@ function splitBlocks(p: Parse, minSyms: number): number[] {
     histograms(p, s, e, ll, dd);
     const whole = estBits(ll, dd);
     L.fill(0); LD.fill(0); R.set(ll); RD.set(dd); L[256] = 1;
-    const step = Math.max(64, ((e - s) / 256) | 0);
+    const step = Math.max(32, ((e - s) / 1024) | 0);
     let best = -1, bestCost = whole;
     let k = s;
     for (let cut = s + minSyms; cut <= e - minSyms; cut += step) {
@@ -286,7 +286,23 @@ function splitBlocks(p: Parse, minSyms: number): number[] {
     rec(best, e, depth + 1);
   };
   rec(0, p.n, 0);
-  return out;
+  // Merge neighbours while one block is exactly cheaper than the two.
+  const cost = (a: number, b: number) => { histograms(p, a, b, ll, dd); return blockBits(ll, dd); };
+  const bs = out;
+  const c: number[] = [];
+  for (let k = 0; k + 1 < bs.length; k++) c.push(cost(bs[k], bs[k + 1]));
+  for (;;) {
+    let bestGain = 0, at = -1, mc = 0;
+    for (let k = 0; k + 1 < c.length; k++) {
+      const m = cost(bs[k], bs[k + 2]);
+      const g = c[k] + c[k + 1] - m;
+      if (g > bestGain) { bestGain = g; at = k; mc = m; }
+    }
+    if (at < 0) break;
+    bs.splice(at + 1, 1);
+    c.splice(at, 2, mc);
+  }
+  return bs;
 }
 
 /** Shortest-path parse of data[s..e) given per-symbol costs. */
@@ -401,7 +417,7 @@ export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Ar
   }
   p = best;
   // Split, then refine each block with its own statistics.
-  const bounds = splitBlocks(p, 2048);
+  const bounds = splitBlocks(p, 512);
   // Map symbol boundaries to data offsets.
   const symToPos: number[] = [];
   {

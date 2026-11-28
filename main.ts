@@ -18,7 +18,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const forms = formsOf(img.rgba);
   const cands: { form: Form; choice: Choice; raw: Uint8Array; z: number }[] = [];
   for (const form of forms) {
-    const choices: Choice[] = form.ct === 3 ? [0, 1, 2, 4, 'minsum', 'brute'] : [0, 1, 2, 3, 4, 'minsum', 'entropy', 'brute'];
+    const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' ? [0, 'brute'] : [0]) : [0, 1, 2, 4, 'entropy', 'brute'];
     for (const choice of choices) {
       const raw = filtered(form.samples, width, height, form.bpp, choice);
       const z = deflateSync(raw, { level: 9, memLevel: 9 }).length + chunkOverhead(form);
@@ -30,7 +30,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const best = cands[0];
   let bestZ: Uint8Array = deflateSync(best.raw, { level: 9, memLevel: 9 });
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
-  const mine = zdeflate(best.raw, { chain: 64, nice: 1 << 20, iters: 6, blockIters: 2, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
+  const mine = zdeflate(best.raw, { chain: best.raw.length <= 1 << 20 ? 512 : 64, nice: 1 << 20, iters: 6, blockIters: 2, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp] });
   if (mine.length < bestZ.length) bestZ = mine;
   if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', bestZ.length);
   return encodePng(width, height, best.form, new Uint8Array(bestZ.buffer, bestZ.byteOffset, bestZ.length));
