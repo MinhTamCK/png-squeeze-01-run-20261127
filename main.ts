@@ -13,10 +13,10 @@ import type { Choice } from './filter.ts';
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const VERBOSE = !!process.env.SQUEEZE_VERBOSE;
-// Fixed work sizes (never the clock): about 12 s for a set of 8 on one CPU here.
+// Fixed work sizes (never the clock): about 11-16 s CPU for a set of 8 on one CPU here.
 const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 const R = 1, RI = 1; // one extra split/refine round with one reparse per block
-const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: 256, iters: 3, blockIters: 4, rounds: R, roundIters: RI };
+const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: 384, iters: 3, blockIters: 4, rounds: R, roundIters: RI };
 
 const VARIANTS: number[] = [];
 
