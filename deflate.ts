@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // My own deflate encoder: cached hash-chain matches, iterated shortest-path parsing under a Huffman
 // cost model, recursive block splitting, dynamic Huffman blocks. Produces a zlib stream.
 import { adler32 } from './png.ts';
@@ -32,7 +33,7 @@ export interface Matches { off: Int32Array; len: Uint16Array; dist: Uint16Array 
  * a hash chain of at most `chain` entries. Inside a match of length >= `nice` no new search is made: the
  * position inherits the remainder of that match.
  */
-export function findMatches(data: Uint8Array, chain: number, nice: number, probes: number[] = []): Matches {
+export function findMatchesJS(data: Uint8Array, chain: number, nice: number, probes: number[] = []): Matches {
   const n = data.length;
   const HBITS = 16;
   const head = new Int32Array(1 << HBITS).fill(-1), head2 = new Int32Array(1 << HBITS).fill(-1);
@@ -313,7 +314,7 @@ function splitBlocks(p: Parse, minSyms: number): number[] {
 let scratch = { cost: new Float64Array(0), fromLen: new Uint16Array(0), fromDist: new Uint16Array(0) };
 
 /** Shortest-path parse of data[s..e) given per-symbol costs. */
-function optimalParse(data: Uint8Array, m: Matches, s: number, e: number, llCost: Float64Array, dCost: Float64Array, out: Parse): void {
+export function optimalParseJS(data: Uint8Array, m: Matches, s: number, e: number, llCost: Float64Array, dCost: Float64Array, out: Parse): void {
   const n = e - s;
   if (scratch.cost.length < n + 1) scratch = { cost: new Float64Array(n + 1), fromLen: new Uint16Array(n + 1), fromDist: new Uint16Array(n + 1) };
   const { cost, fromLen, fromDist } = scratch;
@@ -421,6 +422,73 @@ function writeBlock(bw: BitWriter, p: Parse, s: number, e: number, last: boolean
 export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[] }
 
 /** zlib stream of data. */
+
+// ---- WebAssembly hot loops (wasm/hot.ts compiled to wasm/hot.wasm) ----
+const wasmMod = new WebAssembly.Module(readFileSync(new URL('./wasm/hot.wasm', import.meta.url)));
+const wasm = new WebAssembly.Instance(wasmMod, { env: { abort: () => { throw new Error('wasm abort'); } } }).exports as unknown as {
+  memory: WebAssembly.Memory;
+  findMatches: (...a: number[]) => number;
+  parseDP: (...a: number[]) => void;
+};
+// Layout of the current image in linear memory (set by findMatches, used by optimalParse).
+let L = { data: 0, off: 0, len: 0, dist: 0, lit: 0, lenC: 0, dTab: 0, tops: 0, cost: 0, fromLen: 0, fromDist: 0, src: null as Uint8Array | null };
+function ensureMem(bytes: number): void {
+  const have = wasm.memory.buffer.byteLength;
+  if (bytes > have) wasm.memory.grow(Math.ceil((bytes - have) / 65536));
+}
+const al = (x: number): number => (x + 15) & ~15;
+
+export function findMatches(data: Uint8Array, chain: number, nice: number, probes: number[] = []): Matches {
+  const n = data.length;
+  for (let cap = Math.max(1024, n * 2); ; cap *= 2) {
+    let p = 1024;
+    const take = (b: number): number => { const r = p; p = al(p + b); return r; };
+    const dataP = take(n + 16), same = take(2 * n + 4), off = take(4 * n + 8);
+    const head = take(4 << 16), head2 = take(4 << 16), prev = take(4 * WSIZE), prev2 = take(4 * WSIZE);
+    const nt = 4 * chain + 8 + probes.length, tl = take(4 * nt), td = take(4 * nt), pr = take(4 * probes.length + 4);
+    const lit = take(256 * 8), lenC = take(259 * 8), dTab = take(60 * 8), tops = take(4 * 32);
+    const cost = take(8 * (n + 1)), fromLen = take(2 * (n + 1)), fromDist = take(2 * (n + 1));
+    const len = take(2 * cap), dist = take(2 * cap);
+    ensureMem(p);
+    const buf = wasm.memory.buffer;
+    new Uint8Array(buf, dataP, n + 16).fill(0).set(data);
+    new Int32Array(buf, pr, probes.length).set(probes);
+    const cnt = wasm.findMatches(dataP, n, chain, nice, pr, probes.length, same, off, len, dist, cap, head, head2, prev, prev2, tl, td);
+    if (cnt < 0) continue;
+    L = { data: dataP, off, len, dist, lit, lenC, dTab, tops, cost, fromLen, fromDist, src: data };
+    return { off: new Int32Array(buf, off, n + 1), len: new Uint16Array(buf, len, cnt), dist: new Uint16Array(buf, dist, cnt) };
+  }
+}
+
+function optimalParse(data: Uint8Array, m: Matches, s: number, e: number, llCost: Float64Array, dCost: Float64Array, out: Parse): void {
+  if (L.src !== data) throw new Error('optimalParse: matches not in wasm memory');
+  const n = e - s;
+  const buf = wasm.memory.buffer;
+  new Float64Array(buf, L.lit, 256).set(llCost.subarray(0, 256));
+  const lenCost = new Float64Array(buf, L.lenC, 259);
+  for (let l = 3; l <= 258; l++) { const c = LEN_CODE[l]; lenCost[l] = llCost[257 + c] + LEN_EXTRA[c]; }
+  const dTab = new Float64Array(buf, L.dTab, 60);
+  for (let c = 0; c < 30; c++) { dTab[c] = dCost[c]; dTab[30 + c] = DIST_EXTRA[c]; }
+  const LIM = 32;
+  const T0 = BUCKET_TOPS.findIndex((l) => l > LIM);
+  const tops = new Int32Array(buf, L.tops, 32);
+  for (let t = T0; t < BUCKET_TOPS.length; t++) tops[t - T0] = BUCKET_TOPS[t];
+  wasm.parseDP(L.data, L.off, L.len, L.dist, s, e, L.lit, L.lenC, L.dTab, L.tops, BUCKET_TOPS.length - T0, LIM, L.cost, L.fromLen, L.fromDist);
+  const fromLen = new Uint16Array(buf, L.fromLen, n + 1), fromDist = new Uint16Array(buf, L.fromDist, n + 1);
+  let cntSyms = 0;
+  for (let j = n; j > 0; j -= fromLen[j]) cntSyms++;
+  const st = out.n;
+  let w = st + cntSyms;
+  for (let j = n; j > 0;) {
+    const l = fromLen[j];
+    w--;
+    if (fromDist[j] === 0) { out.lit[w] = data[s + j - 1]; out.dist[w] = 0; }
+    else { out.lit[w] = l; out.dist[w] = fromDist[j]; }
+    j -= l;
+  }
+  out.n = st + cntSyms;
+}
+
 export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Array {
   const n = data.length;
   m ??= findMatches(data, o.chain, o.nice, o.probes);

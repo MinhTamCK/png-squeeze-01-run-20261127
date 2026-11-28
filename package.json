@@ -1,0 +1,21 @@
+{
+  "name": "repo",
+  "version": "1.0.0",
+  "description": "Lossless PNG re-encoder for the png-squeeze bounty. For each `/input/<id>/image.png` it writes the smallest PNG it can find to `/output/<id>/image.png`, keeping every pixel's four channels exact. It uses only Node 22 built-ins, with no dependencies.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "/src"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "assemblyscript": "^0.28.20"
+  },
+  "type": "module",
+  "private": true
+}
