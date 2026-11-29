@@ -191,8 +191,10 @@ for (const id of readdirSync(I).sort()) {
 
 // Memory is capped at 512 MB and this work makes large short-lived buffers: run under --expose-gc so garbage can
 // be collected between images. Falls back to running here if the child cannot be started.
+// glibc keeps freed large buffers in its arenas (peak RSS 434 MB on s2): one arena, trim and mmap above 1 MB (353 MB).
+const MALLOC = { MALLOC_ARENA_MAX: '1', MALLOC_TRIM_THRESHOLD_: '1048576', MALLOC_MMAP_THRESHOLD_: '1048576' };
 if (typeof (globalThis as { gc?: unknown }).gc === 'function') run();
 else {
-  const r = spawnSync(process.execPath, ['--expose-gc', fileURLToPath(import.meta.url)], { stdio: 'inherit' });
+  const r = spawnSync(process.execPath, ['--expose-gc', fileURLToPath(import.meta.url)], { stdio: 'inherit', env: { ...process.env, ...MALLOC } });
   if (r.error || r.status !== 0) run();
 }
