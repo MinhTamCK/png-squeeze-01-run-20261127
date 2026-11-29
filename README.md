@@ -32,7 +32,7 @@ MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
 ## WebAssembly hot loops
 `wasm/hot.ts` (AssemblyScript) holds the match finder and the optimal-parse DP; the compiled `wasm/hot.wasm` is
 committed and loaded by `deflate.ts`, so no install step is needed to run. Rebuild with
-`npm i && npx asc wasm/hot.ts -O3 --runtime stub --noAssert -o wasm/hot.wasm`.
+`npm i && npx asc wasm/hot.ts -O3 --runtime stub --noAssert --enable simd -o wasm/hot.wasm`.
 
 - Banded filtering: rows are grouped in bands of 16; each band takes either the per-row brute-force filters or one
   fixed filter for all its rows, whichever zlib (with the previous 32 KB as dictionary) finds smallest. Keeping one
@@ -46,3 +46,7 @@ Large but very compressible true-colour images (text-heavy screens) use a longer
   while the match search gets faster).
 - Biased brute force: when filter 0 beats the per-row brute force, rows are brute-forced again (zlib 9) but another
   filter is taken only if it is 30% smaller; kept if zlib ranks it below filter 0.
+
+- `bestDeflate(raw, opts, matches, variants)` (deflate.ts): smallest stream over several parse starts on the same
+  matches. One byte per pixel (palette, grey) tries greedy-statistics starts (ignore matches below 4, 8, 3, 0, 6)
+  and a perturbed start, with finer splits and three split/re-parse rounds; true-colour uses three rounds, minSyms 128.
