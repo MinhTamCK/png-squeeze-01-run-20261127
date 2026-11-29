@@ -34,7 +34,8 @@ const TRUE_R = { rounds: 3, minSyms: 128 };
 const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
 const ONE_SMALL = 1 << 19, ONE_LARGE = 1;
-const SHADOW = (process.env.SHADOW ?? '0').split(',').filter(Boolean).map(Number);
+// Grey images: flat-window text levels on duplicate palette slots (see shadowForm); 0 = blocks after the identity slots.
+const SHADOW = [0];
 
 function squeeze(buf: Uint8Array): Uint8Array {
   const img = decode(buf);
@@ -85,7 +86,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
   const small = raw.length <= 1 << 20;
   // Large but very compressible images (text-heavy) gain ~0.7% from a longer chain and are cheap to parse; others gain nothing.
-  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 ? PAL : {}), ...(bpp >= 3 ? TRUE_R : {}) };
+  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 && !best.form.name.startsWith('pal-shadow') ? PAL : {}), ...(bpp >= 3 ? TRUE_R : {}) };
   const chain3 = bpp >= BPP3 ? CHAIN3 : 0;
   const m = findMatches(raw, o.chain, o.nice, o.probes, chain3, bpp);
   // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy

@@ -291,7 +291,7 @@ export function shadowForm(rgba: Uint8Array, W: number, H: number, place: number
     const h = new Int32Array(256);
     for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) { const p = y * W + x; if (dupOf[p] < 0) h[g[p]]++; }
     const L: number[] = [];
-    for (let v = 0; v < 256; v++) if (h[v] >= 1000 && h[v] * 1000 >= area * 3) L.push(v);
+    for (let v = 0; v < 256; v++) if (h[v] >= 100) L.push(v);
     if (L.length < 2 || L.length > free || !L.includes(c.v)) continue;
     const start = dups.length;
     const slotOf = new Int16Array(256).fill(-1);
