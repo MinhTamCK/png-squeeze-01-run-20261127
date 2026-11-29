@@ -22,7 +22,12 @@ function fillSame(data: usize, same: usize, n: i32): void {
 }
 
 @inline function extend(data: usize, p: i32, i: i32, l: i32, maxl: i32): i32 {
-  // Compare 8 bytes at a time, then bytes.
+  // Compare 16 bytes at a time (SIMD), then 8, then bytes.
+  while (l + 16 <= maxl) {
+    const m = i8x16.bitmask(i8x16.eq(v128.load(data + p + l), v128.load(data + i + l)));
+    if (m != 0xffff) return l + <i32>ctz(~m & 0xffff);
+    l += 16;
+  }
   while (l + 8 <= maxl) {
     const x = load<u64>(data + p + l) ^ load<u64>(data + i + l);
     if (x != 0) return l + <i32>(ctz(x) >> 3);
