@@ -22,7 +22,7 @@ function T(label: string): void { if (!PROF) return; const t = performance.now()
 // Fixed work sizes (never the clock): about 11-16 s CPU for a set of 8 on one CPU here.
 const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 const R = 2, RI = 1; // small inputs: two extra split/refine rounds (cheap); large inputs: one (time gate)
-const SMALL = { chain: Number(process.env.SC ?? 1024), iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: Number(process.env.LC ?? 192), iters: 3, blockIters: 4, rounds: 1, roundIters: RI };
+const SMALL = { chain: Number(process.env.SC ?? 1024), iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: Number(process.env.LC ?? 192), iters: Number(process.env.LI ?? 2), blockIters: Number(process.env.LB ?? 3), rounds: 1, roundIters: RI };
 
 const BIAS = 0.3;
 // Match finder's third hash chain (12 bytes + pixel-run length): finds long repeats cheaply on true-colour images.
