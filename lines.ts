@@ -13,43 +13,11 @@ const MARGIN = +(process.env.LMARGIN ?? 0.03), FORCE = +(process.env.LFORCE ?? -
 
 export function lineForm(rgba: Uint8Array, width: number, height: number, band = 16, pairCov = 0.99, min4 = 1): { form: Form; raw: Uint8Array; info: string } | null {
   const K = 4;
-  const u32 = new Uint32Array(rgba.buffer, rgba.byteOffset, width * height);
-  const cnt = new Map<number, number>();
-  for (let i = 0; i < u32.length; i++) { const c = u32[i]; cnt.set(c, (cnt.get(c) ?? 0) + 1); if (cnt.size > 256) return null; }
-  const cols = [...cnt.keys()].map((w) => { const b = new Uint8Array(Uint32Array.of(w).buffer); return { w, r: b[0], g: b[1], b: b[2], a: b[3], cnt: cnt.get(w)! }; })
-    .sort((x, y) => (x.a === 255 ? 1 : 0) - (y.a === 255 ? 1 : 0) || y.cnt - x.cnt || x.w - y.w);
-  const id = new Map<number, number>();
-  cols.forEach((c, i) => id.set(c.w, i));
-  const n = width * height, ids = new Uint8Array(n);
-  for (let i = 0; i < n; i++) ids[i] = id.get(u32[i])!;
+  const pre = prefix(rgba, width, height, K);
+  if (!pre) return null;
+  const { cols, ids, starts4, starts2, r4, r2 } = pre;
+  const n = width * height;
   const tupleAt = (y: number, x: number, k: number) => { const t: number[] = []; for (let j = 0; j < k; j++) t.push(ids[(y + j) * width + x]); return t; };
-  const rowSame = new Uint8Array(height);
-  for (let y = 1; y < height; y++) {
-    let same = 1;
-    for (let x = 0, a = y * width; x < width; x++) if (ids[a + x] !== ids[a - width + x]) { same = 0; break; }
-    rowSame[y] = same;
-  }
-  // Group starts of the 4-row form (aligned to each stretch) and of the pair form (even rows).
-  const starts4: number[] = [];
-  for (let y = 0; y < height;) {
-    if (y > 0 && rowSame[y]) { y++; continue; }
-    let e = y + 1;
-    while (e < height && !rowSame[e]) e++;
-    for (; y + K <= e; y += K) starts4.push(y);
-    y = e;
-  }
-  const starts2: number[] = [];
-  for (let y = 0; y + 2 <= height; y += 2) starts2.push(y);
-  const rank = (starts: number[], k: number) => {
-    const freq = new Map<string, { t: number[]; c: number }>();
-    for (const y of starts) for (let x = 0; x < width; x++) {
-      const t = tupleAt(y, x, k), s = t.join(',');
-      const e = freq.get(s);
-      if (e) e.c++; else freq.set(s, { t, c: 1 });
-    }
-    return [...freq.values()].sort((a, b) => b.c - a.c || (a.t.join(',') < b.t.join(',') ? -1 : 1));
-  };
-  const r4 = rank(starts4, 4), r2 = rank(starts2, 2);
   const tot2 = r2.reduce((a, e) => a + e.c, 0);
   let np = 0;
   for (let acc = 0; np < r2.length && acc < pairCov * tot2; np++) acc += r2[np].c;
@@ -66,12 +34,13 @@ export function lineForm(rgba: Uint8Array, width: number, height: number, band =
   while (hi > 0 && r4[hi - 1].c < min4) hi--;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (build(mid).length <= 256) lo = mid; else hi = mid - 1; }
   const P = build(lo);
-  const wins = [0, 1, 2, 3, 4].map((j) => windowsOf(P, Math.max(1, j)));
+  // Windows of P by packed tuple (see key): numbers hash much faster than joined strings.
+  const wins = [0, 1, 2, 3, 4].map((j) => { const m = new Map<number, number>(); for (const [w, v] of windowsOf(P, Math.max(1, j))) m.set(keyOf(w.split(',').map(Number)), v); return m; });
   // A single colour takes the slot where its longest constant run starts, so plain rows and the solid columns of lead
   // rows share bytes.
   for (let c = 0; c < cols.length; c++) for (const j of [4, 3, 2]) {
-    const v = wins[j].get(Array(j).fill(c).join(','));
-    if (v !== undefined) { wins[1].set(String(c), v); break; }
+    const v = wins[j].get(keyOf(Array(j).fill(c)));
+    if (v !== undefined) { wins[1].set(keyOf([c]), v); break; }
   }
   const rl = width + 1;
   let nfb = 0;
@@ -84,7 +53,7 @@ export function lineForm(rgba: Uint8Array, width: number, height: number, band =
       let prev = 0;
       for (let r = 0; r < k;) {
         let j = k - r, s = -1;
-        for (; j >= 1; j--) { const v = wins[j].get(t.slice(r, r + j).join(',')); if (v !== undefined) { s = v; break; } }
+        for (; j >= 1; j--) { const v = wins[j].get(keyAt(t, r, j)); if (v !== undefined) { s = v; break; } }
         if (r > 0) nfb++;
         for (let q = 0; q < j; q++) raw[(y + r + q) * rl + 1 + x] = r + q === 0 ? s : q === 0 ? (s - prev) & 255 : 1;
         prev = s + j - 1; r += j;
@@ -125,6 +94,61 @@ export function lineForm(rgba: Uint8Array, width: number, height: number, band =
   P.forEach((c, i) => { const e = cols[c]; plte[i * 3] = e.r; plte[i * 3 + 1] = e.g; plte[i * 3 + 2] = e.b; if (e.a !== 255) nt = i + 1; });
   const trns = nt ? Uint8Array.from(P.slice(0, nt), (c) => cols[c].a) : null;
   return { form: { ct: 3, bpp: 1, samples: new Uint8Array(0), plte, trns, name: 'lines4' }, raw: mix, info: `P=${P.length} q4=${lo}/${r4.length} q2=${np}/${r2.length} picks=${pickCount} fb=${nfb}` };
+}
+
+/** A tuple of palette ids (k <= 4, ids < 256) as one number: ids in base 256 plus k * 2^32. */
+function keyOf(t: number[]): number { let key = t.length * 2 ** 32; for (let j = 0, f = 1; j < t.length; j++, f *= 256) key += t[j] * f; return key; }
+function keyAt(t: number[], r: number, k: number): number { let key = k * 2 ** 32; for (let j = 0, f = 1; j < k; j++, f *= 256) key += t[r + j] * f; return key; }
+
+type Prefix = { cols: { w: number; r: number; g: number; b: number; a: number; cnt: number }[]; ids: Uint8Array; starts4: number[]; starts2: number[]; r4: { t: number[]; c: number }[]; r2: { t: number[]; c: number }[] };
+// The colour table, ids, group starts and tuple ranks do not depend on the try's parameters: computed once per image.
+let lastPre: { rgba: Uint8Array; width: number; pre: Prefix | null } | null = null;
+function prefix(rgba: Uint8Array, width: number, height: number, K: number): Prefix | null {
+  if (lastPre && lastPre.rgba === rgba && lastPre.width === width) return lastPre.pre;
+  const pre = prefixOf(rgba, width, height, K);
+  lastPre = { rgba, width, pre };
+  return pre;
+}
+function prefixOf(rgba: Uint8Array, width: number, height: number, K: number): Prefix | null {
+  const u32 = new Uint32Array(rgba.buffer, rgba.byteOffset, width * height);
+  const cnt = new Map<number, number>();
+  for (let i = 0; i < u32.length; i++) { const c = u32[i]; cnt.set(c, (cnt.get(c) ?? 0) + 1); if (cnt.size > 256) return null; }
+  const cols = [...cnt.keys()].map((w) => { const b = new Uint8Array(Uint32Array.of(w).buffer); return { w, r: b[0], g: b[1], b: b[2], a: b[3], cnt: cnt.get(w)! }; })
+    .sort((x, y) => (x.a === 255 ? 1 : 0) - (y.a === 255 ? 1 : 0) || y.cnt - x.cnt || x.w - y.w);
+  const id = new Map<number, number>();
+  cols.forEach((c, i) => id.set(c.w, i));
+  const n = width * height, ids = new Uint8Array(n);
+  for (let i = 0; i < n; i++) ids[i] = id.get(u32[i])!;
+  const tupleAt = (y: number, x: number, k: number) => { const t: number[] = []; for (let j = 0; j < k; j++) t.push(ids[(y + j) * width + x]); return t; };
+  const rowSame = new Uint8Array(height);
+  for (let y = 1; y < height; y++) {
+    let same = 1;
+    for (let x = 0, a = y * width; x < width; x++) if (ids[a + x] !== ids[a - width + x]) { same = 0; break; }
+    rowSame[y] = same;
+  }
+  // Group starts of the 4-row form (aligned to each stretch) and of the pair form (even rows).
+  const starts4: number[] = [];
+  for (let y = 0; y < height;) {
+    if (y > 0 && rowSame[y]) { y++; continue; }
+    let e = y + 1;
+    while (e < height && !rowSame[e]) e++;
+    for (; y + K <= e; y += K) starts4.push(y);
+    y = e;
+  }
+  const starts2: number[] = [];
+  for (let y = 0; y + 2 <= height; y += 2) starts2.push(y);
+  const rank = (starts: number[], k: number) => {
+    const freq = new Map<number, { t: number[]; c: number; s: string }>();
+    for (const y of starts) for (let x = 0; x < width; x++) {
+      let key = k * 2 ** 32;
+      for (let j = 0, f = 1; j < k; j++, f *= 256) key += ids[(y + j) * width + x] * f;
+      const e = freq.get(key);
+      if (e) e.c++; else { const t = tupleAt(y, x, k); freq.set(key, { t, c: 1, s: t.join(',') }); }
+    }
+    return [...freq.values()].sort((a, b) => b.c - a.c || (a.s < b.s ? -1 : 1));
+  };
+  const r4 = rank(starts4, 4), r2 = rank(starts2, 2);
+  return { cols, ids, starts4, starts2, r4, r2 };
 }
 
 /** Cover k-tuples with a short sequence: Euler paths of the de Bruijn graph (nodes = (k-1)-tuples), a minimum number
