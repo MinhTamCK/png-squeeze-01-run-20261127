@@ -39,6 +39,7 @@ const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at eith
 const TRUE_R = { rounds: 3, minSyms: 128 };
 const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
+const STACK_VARIANTS = 2; // greedy starts 4 and 8 on the stacked file; more starts gained ~0.01% for +15% CPU on s0
 const ONE_SMALL = 1 << 19, ONE_LARGE = 1;
 // Grey images: flat-window text levels on duplicate palette slots (see shadowForm); 0 = blocks after the identity slots.
 const SHADOW = [0];
@@ -130,6 +131,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', png.length);
   // Flat images: the stacked palette (rows in vertical pairs, see stack.ts); keep whichever file is smaller.
   if (best.form.ct === 3) {
+    let stk: { st: NonNullable<ReturnType<typeof stackedForm>>; z: Uint8Array } | null = null;
     for (const band of STACK_BANDS) {
     const st = stackedForm(img.rgba, width, height, STACK_K, true, 0, band);
     if (!st) break;
@@ -137,8 +139,15 @@ function squeeze(buf: Uint8Array): Uint8Array {
       const z = zdeflate(st.raw, o, findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1));
       const p2 = encodePng(width, height, st.form, z);
       if (VERBOSE) console.error('stack', st.info, p2.length);
-      if (p2.length < png.length) png = p2;
+      if (p2.length < png.length) { png = p2; stk = { st, z }; }
     }
+    }
+    // The stacked file won: try the other parse starts on it too (as bestDeflate does for plain 1-byte forms).
+    if (stk && STACK_VARIANTS > 0) {
+      const { st } = stk; let z = stk.z;
+      const sm = findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1);
+      for (const v of ONE_VARIANTS.slice(0, STACK_VARIANTS)) { const y = zdeflate(st.raw, { ...o, ...v }, sm); if (y.length < z.length) z = y; }
+      if (z !== stk.z) png = encodePng(width, height, st.form, z);
     }
   }
   return png;
