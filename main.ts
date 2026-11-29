@@ -28,7 +28,7 @@ const BPP3 = 3;
 const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
 const DEEP_Z = 90000, DEEP_CHAIN = 1024;
 const VARIANTS: number[] = [];
-const STACK_K = 2;
+const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
 
 function squeeze(buf: Uint8Array): Uint8Array {
   const img = decode(buf);
@@ -91,12 +91,15 @@ function squeeze(buf: Uint8Array): Uint8Array {
   if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', png.length);
   // Flat images: the stacked palette (rows in vertical pairs, see stack.ts); keep whichever file is smaller.
   if (best.form.ct === 3) {
-    const st = stackedForm(img.rgba, width, height, STACK_K, true);
-    if (st) {
+    for (const band of STACK_BANDS) {
+    const st = stackedForm(img.rgba, width, height, STACK_K, true, 0, band);
+    if (!st) break;
+    {
       const z = zdeflate(st.raw, o, findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1));
       const p2 = encodePng(width, height, st.form, z);
       if (VERBOSE) console.error('stack', st.info, p2.length);
       if (p2.length < png.length) png = p2;
+    }
     }
   }
   return png;

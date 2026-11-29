@@ -3,6 +3,7 @@
 // all 1: each pixel's index is the one above plus one, and P[start + j] is that column's colour in row j of the group.
 // The k-1 constant rows cost almost nothing, so text and UI repeat as k-times shorter byte strings.
 import type { Form } from './png.ts';
+import { deflateSync } from 'node:zlib';
 
 type Col = { w: number; r: number; g: number; b: number; a: number; cnt: number };
 
@@ -56,7 +57,7 @@ function windowsOf(P: number[], k: number): Map<string, number> {
   return m;
 }
 
-export function stackedForm(rgba: Uint8Array, width: number, height: number, K = 2, grid = false): { form: Form; raw: Uint8Array; info: string } | null {
+export function stackedForm(rgba: Uint8Array, width: number, height: number, K = 2, grid = false, off = 0, band = 0): { form: Form; raw: Uint8Array; info: string } | null {
   const u32 = new Uint32Array(rgba.buffer, rgba.byteOffset, width * height);
   const cnt = new Map<number, number>();
   for (let i = 0; i < u32.length; i++) { const c = u32[i]; cnt.set(c, (cnt.get(c) ?? 0) + 1); if (cnt.size > 256) return null; }
@@ -77,7 +78,7 @@ export function stackedForm(rgba: Uint8Array, width: number, height: number, K =
     rowSame[y] = same;
   }
   const starts: number[] = [];
-  for (let y = 0; y < height;) {
+  for (let y = grid ? off : 0; y < height;) {
     if (y > 0 && rowSame[y] && !grid) { y++; continue; }
     while (y + K <= height) {
       let ch = y === 0 || !rowSame[y];
@@ -89,6 +90,8 @@ export function stackedForm(rgba: Uint8Array, width: number, height: number, K =
   }
   const isStart = new Uint8Array(height);
   for (const y of starts) isStart[y] = 1;
+  // Band mixing also offers pairs at the other phase: their pairs must be windows of the palette too.
+  if (band > 0 && K === 2) for (let y = 1 - (starts[0] ?? 0) % 2; y + 2 <= height; y += 2) starts.push(y);
   const freq = new Map<string, { t: number[]; c: number }>();
   for (const y of starts) {
     for (let x = 0; x < width; x++) {
@@ -103,7 +106,7 @@ export function stackedForm(rgba: Uint8Array, width: number, height: number, K =
     // Pairs and singles the fallback rows need, when not already windows.
     if (K > 2) {
       const w2 = windowsOf(P, 2), need: number[][] = [], seen = new Set<string>();
-      for (const y0 of starts) for (let y = y0; y < y0 + K; y += 2) for (let x = 0; x < width; x++) {
+      for (const y0 of starts) for (let y = y0; y + 2 <= y0 + K; y += 2) for (let x = 0; x < width; x++) {
         const t = tupleAt(y, x, 2), s = t.join(',');
         if (!w2.has(s) && !seen.has(s)) { seen.add(s); need.push(t); }
       }
@@ -119,9 +122,10 @@ export function stackedForm(rgba: Uint8Array, width: number, height: number, K =
   const P = build(lo);
   const wk = windowsOf(P, K), w2 = windowsOf(P, 2), w1 = windowsOf(P, 1);
   const rl = width + 1;
-  const raw = new Uint8Array(height * rl);
+  let raw = new Uint8Array(height * rl);
   let g4 = 0, g2 = 0, g1 = 0;
-  const emitStart = (y: number, k: number, m: Map<string, number>) => {
+  let raw2 = raw;
+  const emitStart = (y: number, k: number, m: Map<string, number>, raw = raw2) => {
     raw[y * rl] = 0;
     for (let x = 0; x < width; x++) raw[y * rl + 1 + x] = m.get(tupleAt(y, x, k).join(','))!;
     for (let j = 1; j < k; j++) { raw[(y + j) * rl] = 2; raw.fill(1, (y + j) * rl + 1, (y + j + 1) * rl); }
@@ -133,8 +137,39 @@ export function stackedForm(rgba: Uint8Array, width: number, height: number, K =
   };
   for (let y = 0; y < height;) {
     if (isStart[y] && fits(y, K, wk)) { emitStart(y, K, wk); y += K; if (K > 2) g4++; else g2++; continue; }
-    if (K > 2 && isStart[y] && fits(y, 2, w2) && fits(y + 2, 2, w2)) { emitStart(y, 2, w2); emitStart(y + 2, 2, w2); y += 4; g2 += 2; continue; }
+    if (K > 2 && isStart[y]) {
+      const e = Math.min(height, y + K);
+      while (y < e) {
+        if (y + 2 <= e && fits(y, 2, w2)) { emitStart(y, 2, w2); y += 2; g2++; }
+        else { emitStart(y, 1, w1); y++; g1++; }
+      }
+      continue;
+    }
     emitStart(y, 1, w1); y += 1; g1++;
+  }
+  if (band > 0) {
+    // Per band of rows: the stacked rows or plain rows (one slot per colour), whichever zlib finds smaller after the
+    // bands already chosen.
+    const plain = new Uint8Array(raw.length);
+    for (let y = 0; y < height; y++) emitStart(y, 1, w1, plain);
+    const other = new Uint8Array(raw.length), ph = 1 - ((starts[0] ?? 0) % 2);
+    for (let y = 0; y < height;) {
+      if (K === 2 && y % 2 === ph && (y + 1) % band !== 0 && fits(y, 2, w2)) { emitStart(y, 2, w2, other); y += 2; }
+      else { emitStart(y, 1, w1, other); y++; }
+    }
+    const mix = new Uint8Array(raw.length);
+    for (let y = 0; y < height; y += band) {
+      const at = y * rl, end = Math.min(height, y + band) * rl;
+      const before = mix.subarray(Math.max(0, at - 32768), at);
+      const opt = before.length ? { level: 6, memLevel: 9, dictionary: before } : { level: 6, memLevel: 9 };
+      let pick = raw, best = deflateSync(raw.subarray(at, end), opt).length;
+      for (const c of K === 2 ? [plain, other] : [plain]) {
+        const z = deflateSync(c.subarray(at, end), opt).length;
+        if (z < best) { best = z; pick = c; }
+      }
+      mix.set(pick.subarray(at, end), at);
+    }
+    raw = mix;
   }
   const plte = new Uint8Array(P.length * 3);
   let nt = 0;
