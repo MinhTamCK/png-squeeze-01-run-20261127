@@ -27,6 +27,12 @@ const BPP3 = 3;
 // (-0.3% bytes on flat images; fewer block iterations pay for the time).
 const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
 const DEEP_Z = 90000, DEEP_CHAIN = 1024;
+const PASSES: [number, number, number][] = JSON.parse(process.env.SQ_PASSES ?? '[[4,8,0]]');
+const EXTRA_BIAS = process.env.SQ_EB !== '0';
+const START_BEST = process.env.SQ_SB === '1';
+const FORCE_BAND = process.env.SQ_FB === '1';
+const JUDGE_IT = +(process.env.SQ_JI ?? '1');
+const JUDGE = +(process.env.SQ_J ?? '1.01'), JUDGE_LO = +(process.env.SQ_JL ?? '0.97'), JUDGE_CHAIN = +(process.env.SQ_JC ?? '16');
 const VARIANTS: number[] = [];
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
 // True-colour: finer splits and three split/re-parse rounds were smaller on every eval image (-0.1..-0.2%).
@@ -58,8 +64,23 @@ function squeeze(buf: Uint8Array): Uint8Array {
   cands.sort((a, b) => a.z - b.z);
   // Banded filtering, built from the brute-force rows of the best true-colour form only (time is tight).
   const top0 = cands[0], seed = cands.find((c) => c.choice === 'brute' && c.form === top0.form);
+  let biased: { form: Form; choice: Choice; raw: Uint8Array | null; z: number } | null = null;
   if (seed && seed.raw && (seed.form.bpp >= 3 || seed.form.ct === 0 || seed.form.name.startsWith('pal-shadow'))) {
-    const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4]);
+    // Filter 0 beat the per-row brute force: also offer the biased brute rows (see below) to the bands.
+    const zero = cands.find((c) => c.choice === 0 && c.form === seed.form);
+    if (EXTRA_BIAS && zero && zero.z < seed.z) {
+      const r = filtered(seed.form.samples, width, height, seed.form.bpp, 'brute', 9, BRUTE_CTX, BIAS);
+      biased = { form: seed.form, choice: 'brute', raw: r, z: penal(seed.form, deflateSync(r, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form)) };
+      if (VERBOSE) console.error(seed.form.name, 'bias0', biased.z);
+    }
+    // Start the refinement from the best whole plan (zlib) instead of a greedy band pass, if asked.
+    const startOf = () => {
+      if (!START_BEST) return -1;
+      const whole = [seed.z, ...[0, 1, 2, 4].map((t) => cands.find((c) => c.choice === t && c.form === seed.form)?.z ?? Infinity), biased ? biased.z : Infinity];
+      let k = 0; for (let i = 1; i < whole.length; i++) if (whole[i] < whole[k]) k = i;
+      return k;
+    };
+    const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4], PASSES, biased ? [biased.raw!] : [], startOf());
     const z = penal(seed.form, deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form));
     cands.push({ form: seed.form, choice: 'band', raw, z });
     if (VERBOSE) console.error(seed.form.name, 'band', z);
@@ -70,15 +91,30 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const band = cands.find((c) => c.choice === 'band' && c.form === best.form);
   // Mixing filters by band breaks the long exact repeats a single fixed filter keeps (UI-heavy images), which the
   // optimal parser exploits better than zlib: take the bands over a fixed filter only on clear zlib evidence.
-  if (band && band.z <= best.z * (best === brute ? 1 : 0.985)) best = band;
-  else if (brute && best.form.bpp >= 3 && brute.z <= best.z * 1.03) best = brute;
+  // Pick without the bands first (fixed filter, brute force, or the biased brute force).
+  if (brute && best.form.bpp >= 3 && brute.z <= best.z * 1.03) best = brute;
   // Filter 0 beat the per-row brute force: rows of text and flat UI repeat best unfiltered. Brute force again, but
   // let another filter take a row only when it is clearly (BIAS) smaller: the gradients and shadow edges.
-  if (best.choice === 0 && brute && best.form.ct !== 3) {
+  if (best.choice === 0 && biased && biased.form === best.form) { if (biased.z < best.z) best = biased; }
+  else if (best.choice === 0 && brute && best.form.ct !== 3) {
     const raw = filtered(best.form.samples, width, height, best.form.bpp, 'brute', 9, BRUTE_CTX, BIAS);
     const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(best.form);
     if (VERBOSE) console.error(best.form.name, 'bias', z);
     if (z < best.z) best = { form: best.form, choice: 'brute', raw, z };
+  }
+  // Bands vs that pick. zlib misjudges what the optimal parser makes of mixed filters (UI-heavy alpha captures):
+  // when close, judge both by a cheap run of our own encoder; else take the bands only on clear zlib evidence.
+  if (band) {
+    const margin = best === brute ? 1 : 0.985;
+    if (JUDGE && best !== brute && band.z <= best.z * JUDGE && band.z >= best.z * JUDGE_LO) {
+      const bpp = best.form.bpp, rl = width * bpp + 1;
+      const po = { chain: JUDGE_CHAIN, nice: 1 << 20, iters: JUDGE_IT, blockIters: JUDGE_IT, rounds: 0, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: 512, lim: 258 };
+      const c3 = bpp >= BPP3 ? CHAIN3 : 0;
+      const a = zdeflate(band.raw!, po, findMatches(band.raw!, po.chain, po.nice, po.probes, c3, bpp)).length;
+      const b = zdeflate(best.raw!, po, findMatches(best.raw!, po.chain, po.nice, po.probes, c3, bpp)).length;
+      if (VERBOSE) console.error('judge band', a, 'vs', best.choice, b);
+      if (a < b) best = band;
+    } else if (band.z <= best.z * margin) best = band;
   }
   const raw = best.raw!;
   cands.length = 0;
