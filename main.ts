@@ -61,8 +61,10 @@ function squeeze(buf: Uint8Array): Uint8Array {
   for (const place of SHADOW) { const f = shadowForm(img.rgba, width, height, place); if (f) forms.push(f); }
   const cands: { form: Form; choice: Choice; raw: Uint8Array | null; z: number }[] = [];
   let top = Infinity;
+  const grey = forms.some((f) => f.ct === 0);
   for (const form of forms) {
-    const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' || form.name.startsWith('pal-shadow') ? [0, 'brute'] : [0]) : [0, 'brute']; // 1, 2, 4 and entropy never won on any eval image
+    // On grey images the luminance palette's brute force never beat the grey form's (its PLTE costs more): skipped.
+    const choices: Choice[] = form.ct === 3 ? ((form.name === 'pal-lum' && !grey) || form.name.startsWith('pal-shadow') ? [0, 'brute'] : [0]) : [0, 'brute']; // 1, 2, 4 and entropy never won on any eval image
     for (const choice of choices) {
       const raw = filtered(form.samples, width, height, form.bpp, choice, BRUTE_LEVEL, BRUTE_CTX);
       const z = penal(form, deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(form));
