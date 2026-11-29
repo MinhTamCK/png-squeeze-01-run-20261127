@@ -132,7 +132,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const small = raw.length <= 1 << 20;
   // Large but very compressible images (text-heavy) gain ~0.7% from a longer chain and are cheap to parse; others gain nothing.
   const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 && !best.form.name.startsWith('pal-shadow') ? PAL : {}), ...(bpp >= 3 ? TRUE_R : {}) };
-  const chain3 = bpp >= BPP3 ? CHAIN3 : 0;
+  const chain3 = bpp >= BPP3 ? (bpp === 3 ? Number(process.env.C3RGB ?? 64) : CHAIN3) : 0;
   // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy
   // statistics ignoring matches below 3..8, a perturbed start) with finer splits and extra split/re-parse rounds.
   const starts = (r: Uint8Array, plain: boolean) => plain ? (bpp !== 1 ? [] : r.length <= ONE_SMALL ? ONE_VARIANTS : ONE_VARIANTS.slice(0, ONE_LARGE)) : ONE_VARIANTS.slice(0, STACK_VARIANTS);
