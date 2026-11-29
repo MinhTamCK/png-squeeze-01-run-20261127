@@ -48,7 +48,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
     const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' || form.name.startsWith('pal-shadow') ? [0, 'brute'] : [0]) : [0, 'brute']; // 1, 2, 4 and entropy never won on any eval image
     for (const choice of choices) {
       const raw = filtered(form.samples, width, height, form.bpp, choice, BRUTE_LEVEL, BRUTE_CTX);
-      const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(form);
+      const z = penal(form, deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(form));
       // Keep filtered data only for the best so far and for brute-force trials (memory is tight).
       if (z < top) { top = z; for (const c of cands) if (c.choice !== 'brute') c.raw = null; }
       cands.push({ form, choice, raw: z <= top || choice === 'brute' ? raw : null, z });
@@ -60,7 +60,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const top0 = cands[0], seed = cands.find((c) => c.choice === 'brute' && c.form === top0.form);
   if (seed && seed.raw && (seed.form.bpp >= 3 || seed.form.ct === 0 || seed.form.name.startsWith('pal-shadow'))) {
     const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4]);
-    const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form);
+    const z = penal(seed.form, deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form));
     cands.push({ form: seed.form, choice: 'band', raw, z });
     if (VERBOSE) console.error(seed.form.name, 'band', z);
   }
@@ -114,6 +114,11 @@ function squeeze(buf: Uint8Array): Uint8Array {
   }
   return png;
 }
+
+// zlib over-rates the shadow form when it is close (its final optimal parse gains less than the identity form's):
+// it must win the screen by SHADOW_MARGIN.
+const SHADOW_MARGIN = 0.01;
+function penal(form: Form, z: number): number { return form.name.startsWith('pal-shadow') ? Math.round(z * (1 + SHADOW_MARGIN)) : z; }
 
 function collect(): void { (globalThis as { gc?: () => void }).gc?.(); }
 
