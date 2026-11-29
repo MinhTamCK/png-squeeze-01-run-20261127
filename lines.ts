@@ -67,6 +67,12 @@ export function lineForm(rgba: Uint8Array, width: number, height: number, band =
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (build(mid).length <= 256) lo = mid; else hi = mid - 1; }
   const P = build(lo);
   const wins = [0, 1, 2, 3, 4].map((j) => windowsOf(P, Math.max(1, j)));
+  // A single colour takes the slot where its longest constant run starts, so plain rows and the solid columns of lead
+  // rows share bytes.
+  for (let c = 0; c < cols.length; c++) for (const j of [4, 3, 2]) {
+    const v = wins[j].get(Array(j).fill(c).join(','));
+    if (v !== undefined) { wins[1].set(String(c), v); break; }
+  }
   const rl = width + 1;
   let nfb = 0;
   // Group of k rows at y, flexible: longest window per column, jumps carried by the Up rows.
