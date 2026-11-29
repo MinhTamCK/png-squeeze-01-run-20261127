@@ -27,12 +27,12 @@ const BPP3 = 3;
 // (-0.3% bytes on flat images; fewer block iterations pay for the time).
 const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
 const DEEP_Z = 90000, DEEP_CHAIN = 1024;
-const PASSES: [number, number, number][] = JSON.parse(process.env.SQ_PASSES ?? '[[4,8,0]]');
-const EXTRA_BIAS = process.env.SQ_EB !== '0';
-const START_BEST = process.env.SQ_SB === '1';
-const FORCE_BAND = process.env.SQ_FB === '1';
-const JUDGE_IT = +(process.env.SQ_JI ?? '1');
-const JUDGE = +(process.env.SQ_J ?? '1.01'), JUDGE_LO = +(process.env.SQ_JL ?? '0.97'), JUDGE_CHAIN = +(process.env.SQ_JC ?? '16');
+// After the greedy 16-row bands: re-choose each 4-row strip by zlib on the strip plus the next 8 rows (finer strips or
+// more passes overfit zlib and lose on our encoder).
+const PASSES: [number, number, number][] = [[4, 8, 0]];
+// Bands vs a fixed or biased filtering within [-3%, +1%] by zlib: decided by a cheap run of our own encoder (chain 16,
+// one iteration; nice must stay unbounded or the judge misranks UI captures).
+const JUDGE = 1.01, JUDGE_LO = 0.97, JUDGE_CHAIN = 16, JUDGE_IT = 1;
 const VARIANTS: number[] = [];
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
 // True-colour: finer splits and three split/re-parse rounds were smaller on every eval image (-0.1..-0.2%).
@@ -68,19 +68,12 @@ function squeeze(buf: Uint8Array): Uint8Array {
   if (seed && seed.raw && (seed.form.bpp >= 3 || seed.form.ct === 0 || seed.form.name.startsWith('pal-shadow'))) {
     // Filter 0 beat the per-row brute force: also offer the biased brute rows (see below) to the bands.
     const zero = cands.find((c) => c.choice === 0 && c.form === seed.form);
-    if (EXTRA_BIAS && zero && zero.z < seed.z) {
+    if (zero && zero.z < seed.z) {
       const r = filtered(seed.form.samples, width, height, seed.form.bpp, 'brute', 9, BRUTE_CTX, BIAS);
       biased = { form: seed.form, choice: 'brute', raw: r, z: penal(seed.form, deflateSync(r, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form)) };
       if (VERBOSE) console.error(seed.form.name, 'bias0', biased.z);
     }
-    // Start the refinement from the best whole plan (zlib) instead of a greedy band pass, if asked.
-    const startOf = () => {
-      if (!START_BEST) return -1;
-      const whole = [seed.z, ...[0, 1, 2, 4].map((t) => cands.find((c) => c.choice === t && c.form === seed.form)?.z ?? Infinity), biased ? biased.z : Infinity];
-      let k = 0; for (let i = 1; i < whole.length; i++) if (whole[i] < whole[k]) k = i;
-      return k;
-    };
-    const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4], PASSES, biased ? [biased.raw!] : [], startOf());
+    const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4], PASSES, biased ? [biased.raw!] : []);
     const z = penal(seed.form, deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form));
     cands.push({ form: seed.form, choice: 'band', raw, z });
     if (VERBOSE) console.error(seed.form.name, 'band', z);

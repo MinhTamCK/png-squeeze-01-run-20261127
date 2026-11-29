@@ -61,11 +61,11 @@ export function filtered(samples: Uint8Array, width: number, height: number, bpp
  * (the per-row brute-force one, or one filter type for every row) deflates smallest after the bands already chosen.
  * A run of rows under one filter keeps text and UI repeating byte for byte, which per-row choice breaks up.
  */
-export function banded(samples: Uint8Array, width: number, height: number, bpp: number, brute: Uint8Array, band = 16, level = 6, ctx = 32768, types = [0, 1, 2, 3, 4], passes: [number, number, number][] = [], extra: Uint8Array[] = [], start = -1): Uint8Array {
+export function banded(samples: Uint8Array, width: number, height: number, bpp: number, brute: Uint8Array, band = 16, level = 6, ctx = 32768, types = [0, 1, 2, 3, 4], passes: [number, number, number][] = [], extra: Uint8Array[] = []): Uint8Array {
   const rl = width * bpp + 1;
   const cands = [brute, ...types.map((t) => filtered(samples, width, height, bpp, t)), ...extra];
-  const raw = new Uint8Array(start >= 0 ? cands[start] : brute);
-  if (start < 0) for (let y = 0; y < height; y += band) {
+  const raw = new Uint8Array(brute);
+  for (let y = 0; y < height; y += band) {
     const at = y * rl, end = Math.min(height, y + band) * rl;
     const before = raw.subarray(Math.max(0, at - ctx), at);
     let best = Infinity, pick = 0;
