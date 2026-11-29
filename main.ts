@@ -10,6 +10,7 @@ import { filtered, banded } from './filter.ts';
 import { zdeflate, findMatches, bestDeflate } from './deflate.ts';
 import type { Choice } from './filter.ts';
 import { stackedForm } from './stack.ts';
+import { lineForm } from './lines.ts';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
@@ -34,6 +35,7 @@ const PASSES: [number, number, number][] = [[4, 8, 0]];
 // one iteration; nice must stay unbounded or the judge misranks UI captures).
 const JUDGE = 1.01, JUDGE_LO = 0.97, JUDGE_CHAIN = 16, JUDGE_IT = 1;
 const VARIANTS: number[] = [];
+const LINE_PAIR_COV = (process.env.LPC ?? '0.99').split(',').map(Number), LINE_MIN4 = +(process.env.LM4 ?? 8); // line-aligned 4-row groups (lines.ts), pair coverage of the palette
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
 // True-colour: finer splits and three split/re-parse rounds were smaller on every eval image (-0.1..-0.2%).
 const TRUE_R = { rounds: 3, minSyms: 128 };
@@ -142,7 +144,15 @@ function squeeze(buf: Uint8Array): Uint8Array {
       if (p2.length < png.length) { png = p2; stk = { st, z }; }
     }
     }
-    // The stacked file won: try the other parse starts on it too (as bestDeflate does for plain 1-byte forms).
+    for (const pc of LINE_PAIR_COV) {
+      const st = lineForm(img.rgba, width, height, 16, pc, LINE_MIN4);
+      if (!st) break;
+      const z = zdeflate(st.raw, o, findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1));
+      const p2 = encodePng(width, height, st.form, z);
+      if (VERBOSE) console.error('lines', st.info, p2.length);
+      if (p2.length < png.length) { png = p2; stk = { st, z }; }
+    }
+    // A stacked/lines file won: try the other parse starts on it too (as bestDeflate does for plain 1-byte forms).
     if (stk && STACK_VARIANTS > 0) {
       const { st } = stk; let z = stk.z;
       const sm = findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1);

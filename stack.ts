@@ -11,7 +11,7 @@ const MARGIN = 0.03;
 type Col = { w: number; r: number; g: number; b: number; a: number; cnt: number };
 
 /** Cover the given k-tuples (keys of k ids, base 256) with a short sequence: a greedy walk on the de Bruijn graph. */
-function cover(tuples: number[][], k: number): number[] {
+export function cover(tuples: number[][], k: number): number[] {
   if (k === 1) return tuples.map((t) => t[0]);
   const key = (a: number[]) => a.join(',');
   const out = new Map<string, number[][]>();
@@ -51,7 +51,7 @@ function cover(tuples: number[][], k: number): number[] {
 }
 
 /** Index of the first window of P equal to t, or -1. */
-function windowsOf(P: number[], k: number): Map<string, number> {
+export function windowsOf(P: number[], k: number): Map<string, number> {
   const m = new Map<string, number>();
   for (let i = 0; i + k <= P.length; i++) {
     const s = P.slice(i, i + k).join(',');
