@@ -22,7 +22,7 @@ function T(label: string): void { if (!PROF) return; const t = performance.now()
 // Fixed work sizes (never the clock): about 11-16 s CPU for a set of 8 on one CPU here.
 const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 const R = 2, RI = 1; // small inputs: two extra split/refine rounds (cheap); large inputs: one (time gate)
-const SMALL = { chain: Number(process.env.SC ?? 1024), iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: Number(process.env.LC ?? 192), iters: Number(process.env.LI ?? 2), blockIters: Number(process.env.LB ?? 3), rounds: 1, roundIters: RI };
+const SMALL = { chain: Number(process.env.SC ?? 1024), iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: Number(process.env.LC ?? 48), iters: Number(process.env.LI ?? 1), blockIters: Number(process.env.LB ?? 2), rounds: 1, roundIters: RI };
 
 const BIAS = 0.3;
 // Match finder's third hash chain (12 bytes + pixel-run length): finds long repeats cheaply on true-colour images.
@@ -34,16 +34,16 @@ const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
 const DEEP_Z = 90000, DEEP_CHAIN = Number(process.env.DC ?? 384);
 // After the greedy 16-row bands: re-choose each 4-row strip by zlib on the strip plus the next 8 rows (finer strips or
 // more passes overfit zlib and lose on our encoder).
-const PASSES: [number, number, number][] = process.env.PB === "0" ? [] : [[Number(process.env.PB ?? 16), Number(process.env.PL ?? 8), 0]];
+const PASSES: [number, number, number][] = (process.env.PB ?? "0") === "0" ? [] : [[Number(process.env.PB ?? 16), Number(process.env.PL ?? 8), 0]];
 // Bands vs a fixed or biased filtering within [-3%, +1%] by zlib: decided by a cheap run of our own encoder (chain 16,
 // one iteration; nice must stay unbounded or the judge misranks UI captures).
-const JUDGE = 1.01, JUDGE_LO = 0.97, JUDGE_CHAIN = 16, JUDGE_IT = 1;
+const JUDGE = Number(process.env.JG ?? 0), JUDGE_LO = 0.97, JUDGE_CHAIN = 16, JUDGE_IT = 1;
 const VARIANTS: number[] = [];
 // Line-aligned 4-row groups (lines.ts): tries of (pair coverage of the palette, min count of a 4-pattern to get slots).
 const LINE_TRIES = (process.env.LTRY ?? '0.97:8,0.97:32').split(',').map((t) => t.split(':').map(Number));
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
 // True-colour: finer splits and three split/re-parse rounds were smaller on every eval image (-0.1..-0.2%).
-const TRUE_R = { rounds: Number(process.env.TR ?? 1), minSyms: 128 };
+const TRUE_R = { rounds: Number(process.env.TR ?? 0), minSyms: 128 };
 const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
 const STACK_VARIANTS = 2; // greedy starts 4 and 8 on the stacked file; more starts gained ~0.01% for +15% CPU on s0
