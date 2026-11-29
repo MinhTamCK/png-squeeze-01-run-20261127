@@ -34,7 +34,7 @@ const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
 const DEEP_Z = 90000, DEEP_CHAIN = Number(process.env.DC ?? 384);
 // After the greedy 16-row bands: re-choose each 4-row strip by zlib on the strip plus the next 8 rows (finer strips or
 // more passes overfit zlib and lose on our encoder).
-const PASSES: [number, number, number][] = [[4, 8, 0]];
+const PASSES: [number, number, number][] = process.env.PB === "0" ? [] : [[Number(process.env.PB ?? 16), Number(process.env.PL ?? 8), 0]];
 // Bands vs a fixed or biased filtering within [-3%, +1%] by zlib: decided by a cheap run of our own encoder (chain 16,
 // one iteration; nice must stay unbounded or the judge misranks UI captures).
 const JUDGE = 1.01, JUDGE_LO = 0.97, JUDGE_CHAIN = 16, JUDGE_IT = 1;
@@ -43,7 +43,7 @@ const VARIANTS: number[] = [];
 const LINE_TRIES = (process.env.LTRY ?? '0.97:8,0.97:32').split(',').map((t) => t.split(':').map(Number));
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
 // True-colour: finer splits and three split/re-parse rounds were smaller on every eval image (-0.1..-0.2%).
-const TRUE_R = { rounds: Number(process.env.TR ?? 3), minSyms: 128 };
+const TRUE_R = { rounds: Number(process.env.TR ?? 1), minSyms: 128 };
 const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
 const STACK_VARIANTS = 2; // greedy starts 4 and 8 on the stacked file; more starts gained ~0.01% for +15% CPU on s0
@@ -85,7 +85,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
       biased = { form: seed.form, choice: 'brute', raw: r, z: penal(seed.form, deflateSync(r, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form)) };
       if (VERBOSE) console.error(seed.form.name, 'bias0', biased.z);
     }
-    const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4], PASSES, biased ? [biased.raw!] : []);
+    const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, Number(process.env.BC ?? BRUTE_CTX), [0, 1, 2, 4], PASSES, biased ? [biased.raw!] : []);
     const z = penal(seed.form, deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form));
     cands.push({ form: seed.form, choice: 'band', raw, z });
     if (VERBOSE) console.error(seed.form.name, 'band', z);
@@ -152,6 +152,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   if (best.form.ct !== 3 || best.form.name.startsWith('pal-shadow')) { const png = full(best.form, raw, true); T('main ' + best.form.name + ' ' + raw.length); return png; }
   const alts: { form: Form; raw: Uint8Array; plain: boolean; c: number }[] = [{ form: best.form, raw, plain: true, c: 0 }];
   for (const band of STACK_BANDS) { const st = stackedForm(img.rgba, width, height, STACK_K, true, 0, band); if (!st) break; alts.push({ form: st.form, raw: st.raw, plain: false, c: 0 }); }
+  T('stackforms');
   for (const [pc, m4] of LINE_TRIES) { const st = lineForm(img.rgba, width, height, 16, pc, m4); if (!st) break; alts.push({ form: st.form, raw: st.raw, plain: false, c: 0 }); }
   T('forms');
   const co = { ...o, ...FLAT_CHEAP };
