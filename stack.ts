@@ -95,15 +95,17 @@ export function stackedForm(rgba: Uint8Array, width: number, height: number, K =
   for (const y of starts) isStart[y] = 1;
   // Band mixing also offers pairs at the other phase: their pairs must be windows of the palette too.
   if (band > 0 && K === 2) for (let y = 1 - (starts[0] ?? 0) % 2; y + 2 <= height; y += 2) starts.push(y);
-  const freq = new Map<string, { t: number[]; c: number }>();
+  // Tuples of ids (< 256) as packed numbers: ids in base 256 plus k * 2^32 (much faster to hash than joined strings).
+  const keyAt = (y: number, x: number, k: number) => { let key = k * 2 ** 32; for (let j = 0, f = 1; j < k; j++, f *= 256) key += ids[(y + j) * width + x] * f; return key; };
+  const numeric = (m: Map<string, number>) => { const r = new Map<number, number>(); for (const [w, v] of m) { const t = w.split(',').map(Number); let key = t.length * 2 ** 32; for (let j = 0, f = 1; j < t.length; j++, f *= 256) key += t[j] * f; r.set(key, v); } return r; };
+  const freq = new Map<number, { t: number[]; c: number; s: string }>();
   for (const y of starts) {
     for (let x = 0; x < width; x++) {
-      const t = tupleAt(y, x, K), s = t.join(',');
-      if (!freq.has(s)) freq.set(s, { t, c: 0 });
-      freq.get(s)!.c++;
+      const key = keyAt(y, x, K), e = freq.get(key);
+      if (e) e.c++; else { const t = tupleAt(y, x, K); freq.set(key, { t, c: 1, s: t.join(',') }); }
     }
   }
-  const ranked = [...freq.values()].sort((a, b) => b.c - a.c || (a.t.join(',') < b.t.join(',') ? -1 : 1));
+  const ranked = [...freq.values()].sort((a, b) => b.c - a.c || (a.s < b.s ? -1 : 1));
   const build = (nq: number): number[] => {
     let P = cover(ranked.slice(0, nq).map((e) => e.t), K);
     // Pairs and singles the fallback rows need, when not already windows.
@@ -123,19 +125,19 @@ export function stackedForm(rgba: Uint8Array, width: number, height: number, K =
   if (build(0).length > 256) return null;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (build(mid).length <= 256) lo = mid; else hi = mid - 1; }
   const P = build(lo);
-  const wk = windowsOf(P, K), w2 = windowsOf(P, 2), w1 = windowsOf(P, 1);
+  const wk = numeric(windowsOf(P, K)), w2 = numeric(windowsOf(P, 2)), w1 = numeric(windowsOf(P, 1));
   const rl = width + 1;
   let raw = new Uint8Array(height * rl);
   let g4 = 0, g2 = 0, g1 = 0;
   let raw2 = raw;
-  const emitStart = (y: number, k: number, m: Map<string, number>, raw = raw2) => {
+  const emitStart = (y: number, k: number, m: Map<number, number>, raw = raw2) => {
     raw[y * rl] = 0;
-    for (let x = 0; x < width; x++) raw[y * rl + 1 + x] = m.get(tupleAt(y, x, k).join(','))!;
+    for (let x = 0; x < width; x++) raw[y * rl + 1 + x] = m.get(keyAt(y, x, k))!;
     for (let j = 1; j < k; j++) { raw[(y + j) * rl] = 2; raw.fill(1, (y + j) * rl + 1, (y + j + 1) * rl); }
   };
-  const fits = (y: number, k: number, m: Map<string, number>) => {
+  const fits = (y: number, k: number, m: Map<number, number>) => {
     if (y + k > height) return false;
-    for (let x = 0; x < width; x++) if (!m.has(tupleAt(y, x, k).join(','))) return false;
+    for (let x = 0; x < width; x++) if (!m.has(keyAt(y, x, k))) return false;
     return true;
   };
   for (let y = 0; y < height;) {
