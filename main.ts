@@ -15,6 +15,10 @@ import { lineForm } from './lines.ts';
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const VERBOSE = !!process.env.SQUEEZE_VERBOSE;
+// Profiling only (SQUEEZE_PROF=1): phase times to stderr; never affects the output.
+const PROF = !!process.env.SQUEEZE_PROF;
+let t0 = 0;
+function T(label: string): void { if (!PROF) return; const t = performance.now(); if (t0) console.error('  ' + label, Math.round(t - t0)); t0 = t; }
 // Fixed work sizes (never the clock): about 11-16 s CPU for a set of 8 on one CPU here.
 const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 const R = 2, RI = 1; // small inputs: two extra split/refine rounds (cheap); large inputs: one (time gate)
@@ -43,11 +47,14 @@ const TRUE_R = { rounds: 3, minSyms: 128 };
 const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
 const STACK_VARIANTS = 2; // greedy starts 4 and 8 on the stacked file; more starts gained ~0.01% for +15% CPU on s0
+// Cheap ranking encode for the flat forms, and how close the runner-up must be to get a full encode too.
+const FLAT_CHEAP = { chain: Number(process.env.FC ?? 16), iters: 1, blockIters: 1, rounds: 0 }, FLAT_CLOSE = Number(process.env.FCL ?? 0.02);
 const ONE_SMALL = 1 << 19, ONE_LARGE = 1;
 // Grey images: flat-window text levels on duplicate palette slots (see shadowForm); 0 = blocks after the identity slots.
 const SHADOW = [0];
 
 function squeeze(buf: Uint8Array): Uint8Array {
+  T('');
   const img = decode(buf);
   const { width, height } = img;
   const forms = formsOf(img.rgba);
@@ -66,6 +73,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
     }
   }
   cands.sort((a, b) => a.z - b.z);
+  T('screen');
   // Banded filtering, built from the brute-force rows of the best true-colour form only (time is tight).
   const top0 = cands[0], seed = cands.find((c) => c.choice === 'brute' && c.form === top0.form);
   let biased: { form: Form; choice: Choice; raw: Uint8Array | null; z: number } | null = null;
@@ -113,6 +121,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
       if (a < b) best = band;
     } else if (band.z <= best.z * margin) best = band;
   }
+  T('bands+judge');
   const raw = best.raw!;
   cands.length = 0;
   collect();
@@ -121,46 +130,42 @@ function squeeze(buf: Uint8Array): Uint8Array {
   // Large but very compressible images (text-heavy) gain ~0.7% from a longer chain and are cheap to parse; others gain nothing.
   const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 && !best.form.name.startsWith('pal-shadow') ? PAL : {}), ...(bpp >= 3 ? TRUE_R : {}) };
   const chain3 = bpp >= BPP3 ? CHAIN3 : 0;
-  const m = findMatches(raw, o.chain, o.nice, o.probes, chain3, bpp);
-  // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy
-  // statistics ignoring matches below 3..8, a perturbed start) with finer splits and extra split/re-parse rounds.
-  let mine = bestDeflate(raw, o, m, bpp !== 1 ? [] : raw.length <= ONE_SMALL ? ONE_VARIANTS : ONE_VARIANTS.slice(0, ONE_LARGE));
-  // Small inputs are cheap: also try other split granularities on the same matches, keep the smallest.
-  if (small) for (const minSyms of VARIANTS) {
-    const z = zdeflate(raw, { ...o, minSyms }, m);
-    if (z.length < mine.length) mine = z;
+  // Full encode of one form: bestDeflate's parse starts on 1-byte forms; stacked forms get STACK_VARIANTS starts.
+  const full = (form: Form, r: Uint8Array, plain: boolean): Uint8Array => {
+    const mm = findMatches(r, o.chain, o.nice, o.probes, plain ? chain3 : 0, plain ? bpp : 1);
+    // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy
+    // statistics ignoring matches below 3..8, a perturbed start) with finer splits and extra split/re-parse rounds.
+    let z = plain ? bestDeflate(r, o, mm, bpp !== 1 ? [] : r.length <= ONE_SMALL ? ONE_VARIANTS : ONE_VARIANTS.slice(0, ONE_LARGE))
+      : bestDeflate(r, o, mm, ONE_VARIANTS.slice(0, STACK_VARIANTS));
+    // Small inputs are cheap: also try other split granularities on the same matches, keep the smallest.
+    if (plain && small) for (const minSyms of VARIANTS) {
+      const y = zdeflate(r, { ...o, minSyms }, mm);
+      if (y.length < z.length) z = y;
+    }
+    return encodePng(width, height, form, new Uint8Array(z.buffer, z.byteOffset, z.length));
+  };
+  // Flat images: the plain palette, the stacked palette (rows in vertical pairs, see stack.ts) and the line-aligned
+  // 4-row groups (lines.ts). Ranked by a cheap run of our own encoder; only the winner (and a runner-up within
+  // FLAT_CLOSE) gets the full encode.
+  if (best.form.ct !== 3 || best.form.name.startsWith('pal-shadow')) { const png = full(best.form, raw, true); T('main ' + best.form.name + ' ' + raw.length); return png; }
+  const alts: { form: Form; raw: Uint8Array; plain: boolean; c: number }[] = [{ form: best.form, raw, plain: true, c: 0 }];
+  for (const band of STACK_BANDS) { const st = stackedForm(img.rgba, width, height, STACK_K, true, 0, band); if (!st) break; alts.push({ form: st.form, raw: st.raw, plain: false, c: 0 }); }
+  for (const [pc, m4] of LINE_TRIES) { const st = lineForm(img.rgba, width, height, 16, pc, m4); if (!st) break; alts.push({ form: st.form, raw: st.raw, plain: false, c: 0 }); }
+  T('forms');
+  const co = { ...o, ...FLAT_CHEAP };
+  for (const a of alts) {
+    a.c = zdeflate(a.raw, co, findMatches(a.raw, co.chain, co.nice, co.probes, 0, 1)).length + chunkOverhead(a.form);
+    if (VERBOSE) console.error('flat', a.form.name, a.plain, a.c);
   }
-  let png = encodePng(width, height, best.form, new Uint8Array(mine.buffer, mine.byteOffset, mine.length));
-  if (VERBOSE) console.error('pick', best.form.name, best.choice, best.z, '->', png.length);
-  // Flat images: the stacked palette (rows in vertical pairs, see stack.ts); keep whichever file is smaller.
-  if (best.form.ct === 3) {
-    let stk: { st: NonNullable<ReturnType<typeof stackedForm>>; z: Uint8Array } | null = null;
-    for (const band of STACK_BANDS) {
-    const st = stackedForm(img.rgba, width, height, STACK_K, true, 0, band);
-    if (!st) break;
-    {
-      const z = zdeflate(st.raw, o, findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1));
-      const p2 = encodePng(width, height, st.form, z);
-      if (VERBOSE) console.error('stack', st.info, p2.length);
-      if (p2.length < png.length) { png = p2; stk = { st, z }; }
-    }
-    }
-    for (const [pc, m4] of LINE_TRIES) {
-      const st = lineForm(img.rgba, width, height, 16, pc, m4);
-      if (!st) break;
-      const z = zdeflate(st.raw, o, findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1));
-      const p2 = encodePng(width, height, st.form, z);
-      if (VERBOSE) console.error('lines', st.info, p2.length);
-      if (p2.length < png.length) { png = p2; stk = { st, z }; }
-    }
-    // A stacked/lines file won: try the other parse starts on it too (as bestDeflate does for plain 1-byte forms).
-    if (stk && STACK_VARIANTS > 0) {
-      const { st } = stk; let z = stk.z;
-      const sm = findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1);
-      for (const v of ONE_VARIANTS.slice(0, STACK_VARIANTS)) { const y = zdeflate(st.raw, { ...o, ...v }, sm); if (y.length < z.length) z = y; }
-      if (z !== stk.z) png = encodePng(width, height, st.form, z);
-    }
+  T('cheap');
+  const order = alts.slice().sort((x, y) => x.c - y.c);
+  let png = full(order[0].form, order[0].raw, order[0].plain);
+  if (order.length > 1 && order[1].c <= order[0].c * (1 + FLAT_CLOSE)) {
+    const p2 = full(order[1].form, order[1].raw, order[1].plain);
+    if (p2.length < png.length) png = p2;
   }
+  if (VERBOSE) console.error('pick flat', order[0].form.name, png.length);
+  T('full');
   return png;
 }
 
