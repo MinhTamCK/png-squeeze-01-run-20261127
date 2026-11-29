@@ -198,23 +198,28 @@ export function findMatches(
   return 2 * b + ((d - 1) >> (b - 1) & 1);
 }
 
+@inline function relax(cost: usize, from: usize, j: i32, c: f64, tag: u32): void {
+  const cp = cost + (<usize>j << 3);
+  if (c < load<f64>(cp)) { store<f64>(cp, c); store<u32>(from + (<usize>j << 2), tag); }
+}
+
 /**
  * Forward DP of the optimal parse over data[s, e). litCost: f64[256], lenCost: f64[259], dTab: f64[30]
- * (distance-code cost incl. extra bits), tops: i32[nt] bucket tops above LIM. Writes cost (f64), fromLen/fromDist (u16).
+ * (distance-code cost incl. extra bits), tops: i32[nt] bucket tops above LIM. Writes cost (f64) and from (u32:
+ * length | distance << 16; a literal is 1 | 0). The all-lengths relaxation runs 4 lengths at a time in SIMD with the
+ * same strict-less rule per position as the scalar loop, so the result is identical.
  */
 export function parseDP(
   data: usize, off: usize, len: usize, dist: usize, s: i32, e: i32,
   litCost: usize, lenCost: usize, dTab: usize, tops: usize, ntops: i32, lim0: i32,
-  cost: usize, fromLen: usize, fromDist: usize, limEnd: i32,
+  cost: usize, from: usize, limEnd: i32,
 ): void {
   const n = e - s;
   for (let i = 0; i <= n; i++) store<f64>(cost + (<usize>i << 3), Infinity);
   store<f64>(cost, 0);
   for (let i: i32 = 0; i < n; i++) {
     const ci = load<f64>(cost + (<usize>i << 3));
-    const lc = ci + load<f64>(litCost + (<usize>load<u8>(data + s + i) << 3));
-    const c1 = cost + (<usize>(i + 1) << 3);
-    if (lc < load<f64>(c1)) { store<f64>(c1, lc); store<u16>(fromLen + (<usize>(i + 1) << 1), 1); store<u16>(fromDist + (<usize>(i + 1) << 1), 0); }
+    relax(cost, from, i + 1, ci + load<f64>(litCost + (<usize>load<u8>(data + s + i) << 3)), 1);
     const a = load<i32>(off + (<usize>(s + i) << 2)), b = load<i32>(off + (<usize>(s + i + 1) << 2));
     let lo: i32 = 3;
     for (let k = a; k < b; k++) {
@@ -224,26 +229,36 @@ export function parseDP(
       if (hi < lo) continue;
       const dc = distCode(d);
       const base = ci + load<f64>(dTab + (<usize>dc << 3)) + load<f64>(dTab + (<usize>(dc + 30) << 3));
+      const dtag = <u32>d << 16;
       // A match cut short by its source (hi < 258) may need any end point; a maximal one only the code tops.
       const lim = hi < 258 ? limEnd : lim0;
       const top = hi > lim ? lim : hi;
-      for (let l = lo; l <= top; l++) {
-        const c = base + load<f64>(lenCost + (<usize>l << 3));
-        const cp = cost + (<usize>(i + l) << 3);
-        if (c < load<f64>(cp)) { store<f64>(cp, c); store<u16>(fromLen + (<usize>(i + l) << 1), <u16>l); store<u16>(fromDist + (<usize>(i + l) << 1), <u16>d); }
+      const vb = f64x2.splat(base);
+      let l = lo;
+      for (; l + 3 <= top; l += 4) {
+        const cp = cost + (<usize>(i + l) << 3), lp = lenCost + (<usize>l << 3);
+        const c0 = f64x2.add(vb, v128.load(lp)), c1 = f64x2.add(vb, v128.load(lp, 16));
+        const o0 = v128.load(cp), o1 = v128.load(cp, 16);
+        const m0 = f64x2.lt(c0, o0), m1 = f64x2.lt(c1, o1);
+        if (v128.any_true(v128.or(m0, m1))) {
+          v128.store(cp, v128.bitselect(c0, o0, m0));
+          v128.store(cp, v128.bitselect(c1, o1, m1), 16);
+          const fp = from + (<usize>(i + l) << 2);
+          if (i64x2.extract_lane(m0, 0) != 0) store<u32>(fp, dtag | <u32>l);
+          if (i64x2.extract_lane(m0, 1) != 0) store<u32>(fp, dtag | <u32>(l + 1), 4);
+          if (i64x2.extract_lane(m1, 0) != 0) store<u32>(fp, dtag | <u32>(l + 2), 8);
+          if (i64x2.extract_lane(m1, 1) != 0) store<u32>(fp, dtag | <u32>(l + 3), 12);
+        }
       }
+      for (; l <= top; l++) relax(cost, from, i + l, base + load<f64>(lenCost + (<usize>l << 3)), dtag | <u32>l);
       if (hi > lim) {
         for (let t = 0; t < ntops; t++) {
-          const l = load<i32>(tops + (<usize>t << 2));
-          if (l >= hi) break;
-          if (l < lo) continue;
-          const c = base + load<f64>(lenCost + (<usize>l << 3));
-          const cp = cost + (<usize>(i + l) << 3);
-          if (c < load<f64>(cp)) { store<f64>(cp, c); store<u16>(fromLen + (<usize>(i + l) << 1), <u16>l); store<u16>(fromDist + (<usize>(i + l) << 1), <u16>d); }
+          const tl = load<i32>(tops + (<usize>t << 2));
+          if (tl >= hi) break;
+          if (tl < lo) continue;
+          relax(cost, from, i + tl, base + load<f64>(lenCost + (<usize>tl << 3)), dtag | <u32>tl);
         }
-        const c = base + load<f64>(lenCost + (<usize>hi << 3));
-        const cp = cost + (<usize>(i + hi) << 3);
-        if (c < load<f64>(cp)) { store<f64>(cp, c); store<u16>(fromLen + (<usize>(i + hi) << 1), <u16>hi); store<u16>(fromDist + (<usize>(i + hi) << 1), <u16>d); }
+        relax(cost, from, i + hi, base + load<f64>(lenCost + (<usize>hi << 3)), dtag | <u32>hi);
       }
       lo = hi + 1;
     }
