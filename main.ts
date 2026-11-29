@@ -29,6 +29,8 @@ const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
 const DEEP_Z = 90000, DEEP_CHAIN = 1024;
 const VARIANTS: number[] = [];
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
+// True-colour: finer splits and three split/re-parse rounds were smaller on every eval image (-0.1..-0.2%).
+const TRUE_R = { rounds: 3, minSyms: 128 };
 const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
 const ONE_SMALL = 1 << 19, ONE_LARGE = 1;
@@ -81,7 +83,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const rl = width * best.form.bpp + 1, bpp = best.form.bpp;
   const small = raw.length <= 1 << 20;
   // Large but very compressible images (text-heavy) gain ~0.7% from a longer chain and are cheap to parse; others gain nothing.
-  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 ? PAL : {}) };
+  const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 ? PAL : {}), ...(bpp >= 3 ? TRUE_R : {}) };
   const chain3 = bpp >= BPP3 ? CHAIN3 : 0;
   const m = findMatches(raw, o.chain, o.nice, o.probes, chain3, bpp);
   // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy
