@@ -22,7 +22,7 @@ function T(label: string): void { if (!PROF) return; const t = performance.now()
 // Fixed work sizes (never the clock): about 11-16 s CPU for a set of 8 on one CPU here.
 const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 const R = 2, RI = 1; // small inputs: two extra split/refine rounds (cheap); large inputs: one (time gate)
-const SMALL = { chain: Number(process.env.SC ?? 1024), iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: Number(process.env.LC ?? 48), iters: Number(process.env.LI ?? 1), blockIters: Number(process.env.LB ?? 2), rounds: 1, roundIters: RI };
+const SMALL = { chain: Number(process.env.SC ?? 512), iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: Number(process.env.LC ?? 48), iters: Number(process.env.LI ?? 1), blockIters: Number(process.env.LB ?? 2), rounds: 1, roundIters: RI };
 
 const BIAS = 0.3;
 // Match finder's third hash chain (12 bytes + pixel-run length): finds long repeats cheaply on true-colour images.
@@ -31,7 +31,7 @@ const BPP3 = 3;
 // Palette images: in the block refinement, maximal (258) matches also try every end length, not only code tops
 // (-0.3% bytes on flat images; fewer block iterations pay for the time).
 const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
-const DEEP_Z = 90000, DEEP_CHAIN = Number(process.env.DC ?? 384);
+const DEEP_Z = 90000, DEEP_CHAIN = Number(process.env.DC ?? 128);
 // After the greedy 16-row bands: re-choose each 4-row strip by zlib on the strip plus the next 8 rows (finer strips or
 // more passes overfit zlib and lose on our encoder).
 const PASSES: [number, number, number][] = (process.env.PB ?? "0") === "0" ? [] : [[Number(process.env.PB ?? 16), Number(process.env.PL ?? 8), 0]];
@@ -48,7 +48,7 @@ const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
 const STACK_VARIANTS = 2; // greedy starts 4 and 8 on the stacked file; more starts gained ~0.01% for +15% CPU on s0
 // Cheap ranking encode for the flat forms, and how close the runner-up must be to get a full encode too.
-const FLAT_CHEAP = { chain: Number(process.env.FC ?? 16), iters: 1, blockIters: 1, rounds: 0 }, FLAT_CLOSE = Number(process.env.FCL ?? 0.02);
+const FLAT_CHEAP = { chain: Number(process.env.FC ?? 16), iters: 1, blockIters: 1, rounds: 0 }, FLAT_CLOSE = Number(process.env.FCL ?? 0);
 const ONE_SMALL = 1 << 19, ONE_LARGE = 1;
 // Grey images: flat-window text levels on duplicate palette slots (see shadowForm); 0 = blocks after the identity slots.
 const SHADOW = [0];
