@@ -5,6 +5,9 @@
 import type { Form } from './png.ts';
 import { deflateSync } from 'node:zlib';
 
+// Band choice: plain rows or the other phase must be this much smaller (zlib) than the stacked rows to be taken.
+const MARGIN = 0.03;
+
 type Col = { w: number; r: number; g: number; b: number; a: number; cnt: number };
 
 /** Cover the given k-tuples (keys of k ids, base 256) with a short sequence: a greedy walk on the de Bruijn graph. */
@@ -165,7 +168,7 @@ export function stackedForm(rgba: Uint8Array, width: number, height: number, K =
       let pick = raw, best = deflateSync(raw.subarray(at, end), opt).length;
       for (const c of K === 2 ? [plain, other] : [plain]) {
         const z = deflateSync(c.subarray(at, end), opt).length;
-        if (z < best) { best = z; pick = c; }
+        if (z * (1 + MARGIN) < best) { best = z; pick = c; }
       }
       mix.set(pick.subarray(at, end), at);
     }
