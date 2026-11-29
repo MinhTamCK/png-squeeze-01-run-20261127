@@ -240,3 +240,84 @@ function paletteForm(u32: Uint32Array, e: { w: number; r: number; g: number; b: 
   for (let i = 0; i < u32.length; i++) samples[i] = idx.get(u32[i])!;
   return { ct: 3, bpp: 1, samples, plte, trns, name };
 }
+
+/**
+ * Grey images with spare palette slots: the pixels of flat windows (one big background level plus its few text
+ * levels) get their own run of CONSECUTIVE duplicate palette slots, so that inside the window the filtered text
+ * becomes small residuals (-4..4) like the noise around it, instead of ~56-level jumps. Everything else keeps the
+ * identity (luminance-rank) slot. `place`: 0 = block after all identity slots, 1 = block next to the background's rank.
+ */
+export function shadowForm(rgba: Uint8Array, W: number, H: number, place: number, minComp = 20000): Form | null {
+  const n = W * H;
+  const g = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const d = i * 4;
+    if (rgba[d + 3] !== 255 || rgba[d] !== rgba[d + 1] || rgba[d] !== rgba[d + 2]) return null;
+    g[i] = rgba[d];
+  }
+  const hist = new Int32Array(256);
+  for (let i = 0; i < n; i++) hist[g[i]]++;
+  const levels: number[] = [];
+  for (let v = 0; v < 256; v++) if (hist[v]) levels.push(v);
+  let free = 256 - levels.length;
+  if (free < 2) return null;
+  // Big 4-connected flat components, by size (largest first).
+  const lab = new Int32Array(n).fill(-1), stack = new Int32Array(n);
+  const comps: { v: number; size: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+  for (let s = 0; s < n; s++) {
+    if (lab[s] >= 0) continue;
+    const v = g[s];
+    let sp = 0, size = 0, x0 = W, x1 = 0, y0 = H, y1 = 0;
+    lab[s] = comps.length + 1; stack[sp++] = s;
+    while (sp) {
+      const p = stack[--sp]; size++;
+      const x = p % W, y = (p / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0 && lab[p - 1] < 0 && g[p - 1] === v) { lab[p - 1] = 0; stack[sp++] = p - 1; }
+      if (x < W - 1 && lab[p + 1] < 0 && g[p + 1] === v) { lab[p + 1] = 0; stack[sp++] = p + 1; }
+      if (y > 0 && lab[p - W] < 0 && g[p - W] === v) { lab[p - W] = 0; stack[sp++] = p - W; }
+      if (y < H - 1 && lab[p + W] < 0 && g[p + W] === v) { lab[p + W] = 0; stack[sp++] = p + W; }
+    }
+    if (size >= minComp) comps.push({ v, size, x0, y0, x1, y1 });
+    else lab[s] = 0;
+  }
+  comps.sort((a, b) => b.size - a.size || a.y0 - b.y0 || a.x0 - b.x0);
+  // slot[i] = -1 (identity) or index into the duplicate list.
+  const dupOf = new Int16Array(n).fill(-1);
+  const dups: number[] = []; // grey level of each duplicate slot, in slot order
+  const blocks: { bg: number; start: number; len: number }[] = [];
+  for (const c of comps) {
+    const area = (c.x1 - c.x0 + 1) * (c.y1 - c.y0 + 1);
+    const h = new Int32Array(256);
+    for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) { const p = y * W + x; if (dupOf[p] < 0) h[g[p]]++; }
+    const L: number[] = [];
+    for (let v = 0; v < 256; v++) if (h[v] >= 1000 && h[v] * 1000 >= area * 3) L.push(v);
+    if (L.length < 2 || L.length > free || !L.includes(c.v)) continue;
+    const start = dups.length;
+    const slotOf = new Int16Array(256).fill(-1);
+    L.forEach((v, k) => { slotOf[v] = start + k; dups.push(v); });
+    for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) {
+      const p = y * W + x;
+      if (dupOf[p] < 0 && slotOf[g[p]] >= 0) dupOf[p] = slotOf[g[p]];
+    }
+    blocks.push({ bg: c.v, start, len: L.length });
+    free -= L.length;
+  }
+  if (!dups.length) return null;
+  // Palette order: identity levels by value; each duplicate block either at the end or right after its background.
+  const order: { v: number; dup: number }[] = levels.map((v) => ({ v, dup: -1 }));
+  if (place === 0) dups.forEach((v, k) => order.push({ v, dup: k }));
+  else for (const b of blocks) {
+    const at = order.findIndex((e) => e.dup < 0 && e.v === b.bg) + 1;
+    order.splice(at, 0, ...dups.slice(b.start, b.start + b.len).map((v, k) => ({ v, dup: b.start + k })));
+  }
+  const idIdx = new Int16Array(256).fill(-1), dupIdx = new Int16Array(dups.length);
+  const plte = new Uint8Array(order.length * 3);
+  order.forEach((e, i) => {
+    plte[i * 3] = plte[i * 3 + 1] = plte[i * 3 + 2] = e.v;
+    if (e.dup < 0) idIdx[e.v] = i; else dupIdx[e.dup] = i;
+  });
+  const samples = new Uint8Array(n);
+  for (let i = 0; i < n; i++) samples[i] = dupOf[i] >= 0 ? dupIdx[dupOf[i]] : idIdx[g[i]];
+  return { ct: 3, bpp: 1, samples, plte, trns: null, name: 'pal-shadow' + place };
+}

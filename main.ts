@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { decode, encodePng, formsOf, chunkOverhead } from './png.ts';
+import { decode, encodePng, formsOf, chunkOverhead, shadowForm } from './png.ts';
 import type { Form } from './png.ts';
 import { filtered, banded } from './filter.ts';
 import { zdeflate, findMatches, bestDeflate } from './deflate.ts';
@@ -34,15 +34,17 @@ const TRUE_R = { rounds: 3, minSyms: 128 };
 const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
 const ONE_SMALL = 1 << 19, ONE_LARGE = 1;
+const SHADOW = (process.env.SHADOW ?? '0').split(',').filter(Boolean).map(Number);
 
 function squeeze(buf: Uint8Array): Uint8Array {
   const img = decode(buf);
   const { width, height } = img;
   const forms = formsOf(img.rgba);
+  for (const place of SHADOW) { const f = shadowForm(img.rgba, width, height, place); if (f) forms.push(f); }
   const cands: { form: Form; choice: Choice; raw: Uint8Array | null; z: number }[] = [];
   let top = Infinity;
   for (const form of forms) {
-    const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' ? [0, 'brute'] : [0]) : [0, 'brute']; // 1, 2, 4 and entropy never won on any eval image
+    const choices: Choice[] = form.ct === 3 ? (form.name === 'pal-lum' || form.name.startsWith('pal-shadow') ? [0, 'brute'] : [0]) : [0, 'brute']; // 1, 2, 4 and entropy never won on any eval image
     for (const choice of choices) {
       const raw = filtered(form.samples, width, height, form.bpp, choice, BRUTE_LEVEL, BRUTE_CTX);
       const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(form);
@@ -55,7 +57,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   cands.sort((a, b) => a.z - b.z);
   // Banded filtering, built from the brute-force rows of the best true-colour form only (time is tight).
   const top0 = cands[0], seed = cands.find((c) => c.choice === 'brute' && c.form === top0.form);
-  if (seed && seed.raw && (seed.form.bpp >= 3 || seed.form.ct === 0)) {
+  if (seed && seed.raw && (seed.form.bpp >= 3 || seed.form.ct === 0 || seed.form.name.startsWith('pal-shadow'))) {
     const raw = banded(seed.form.samples, width, height, seed.form.bpp, seed.raw, BAND, 6, BRUTE_CTX, [0, 1, 2, 4]);
     const z = deflateSync(raw, { level: SCREEN_LEVEL, memLevel: 9 }).length + chunkOverhead(seed.form);
     cands.push({ form: seed.form, choice: 'band', raw, z });
