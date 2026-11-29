@@ -7,7 +7,7 @@ import { deflateSync } from 'node:zlib';
 import { decode, encodePng, formsOf, chunkOverhead, shadowForm } from './png.ts';
 import type { Form } from './png.ts';
 import { filtered, banded } from './filter.ts';
-import { zdeflate, findMatches, bestDeflate } from './deflate.ts';
+import { zdeflate, findMatches } from './deflate.ts';
 import type { Choice } from './filter.ts';
 import { stackedForm } from './stack.ts';
 import { lineForm } from './lines.ts';
@@ -131,25 +131,22 @@ function squeeze(buf: Uint8Array): Uint8Array {
   // Large but very compressible images (text-heavy) gain ~0.7% from a longer chain and are cheap to parse; others gain nothing.
   const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 && !best.form.name.startsWith('pal-shadow') ? PAL : {}), ...(bpp >= 3 ? TRUE_R : {}) };
   const chain3 = bpp >= BPP3 ? CHAIN3 : 0;
-  // Full encode of one form: bestDeflate's parse starts on 1-byte forms; stacked forms get STACK_VARIANTS starts.
-  const full = (form: Form, r: Uint8Array, plain: boolean): Uint8Array => {
+  // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy
+  // statistics ignoring matches below 3..8, a perturbed start) with finer splits and extra split/re-parse rounds.
+  const starts = (r: Uint8Array, plain: boolean) => plain ? (bpp !== 1 ? [] : r.length <= ONE_SMALL ? ONE_VARIANTS : ONE_VARIANTS.slice(0, ONE_LARGE)) : ONE_VARIANTS.slice(0, STACK_VARIANTS);
+  // Full encode of one form with the given parse starts (after `base`, the default start's result when known).
+  const fullZ = (r: Uint8Array, plain: boolean, vars: Partial<typeof o>[], base?: Uint8Array): Uint8Array => {
     const mm = findMatches(r, o.chain, o.nice, o.probes, plain ? chain3 : 0, plain ? bpp : 1);
     T('  matches');
-    // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy
-    // statistics ignoring matches below 3..8, a perturbed start) with finer splits and extra split/re-parse rounds.
-    let z = plain ? bestDeflate(r, o, mm, bpp !== 1 ? [] : r.length <= ONE_SMALL ? ONE_VARIANTS : ONE_VARIANTS.slice(0, ONE_LARGE))
-      : bestDeflate(r, o, mm, ONE_VARIANTS.slice(0, STACK_VARIANTS));
-    // Small inputs are cheap: also try other split granularities on the same matches, keep the smallest.
-    if (plain && small) for (const minSyms of VARIANTS) {
-      const y = zdeflate(r, { ...o, minSyms }, mm);
-      if (y.length < z.length) z = y;
-    }
-    return encodePng(width, height, form, new Uint8Array(z.buffer, z.byteOffset, z.length));
+    let z = base ?? zdeflate(r, o, mm);
+    for (const v of vars) { const y = zdeflate(r, { ...o, ...v }, mm); if (y.length < z.length) z = y; }
+    return z;
   };
+  const png = (form: Form, z: Uint8Array) => encodePng(width, height, form, new Uint8Array(z.buffer, z.byteOffset, z.length));
   // Flat images: the plain palette, the stacked palette (rows in vertical pairs, see stack.ts) and the line-aligned
   // 4-row groups (lines.ts). Ranked by a cheap run of our own encoder; only the winner (and a runner-up within
   // FLAT_CLOSE) gets the full encode.
-  if (best.form.ct !== 3 || best.form.name.startsWith('pal-shadow')) { const png = full(best.form, raw, true); T('main ' + best.form.name + ' ' + raw.length); return png; }
+  if (best.form.ct !== 3 || best.form.name.startsWith('pal-shadow')) { const p = png(best.form, fullZ(raw, true, starts(raw, true))); T('main ' + best.form.name + ' ' + raw.length); return p; }
   const alts: { form: Form; raw: Uint8Array; plain: boolean; c: number }[] = [{ form: best.form, raw, plain: true, c: 0 }];
   for (const band of STACK_BANDS) { const st = stackedForm(img.rgba, width, height, STACK_K, true, 0, band); if (!st) break; alts.push({ form: st.form, raw: st.raw, plain: false, c: 0 }); }
   T('stackforms');
@@ -162,14 +159,18 @@ function squeeze(buf: Uint8Array): Uint8Array {
   }
   T('cheap');
   const order = alts.slice().sort((x, y) => x.c - y.c);
-  let png = full(order[0].form, order[0].raw, order[0].plain);
+  // Close call: both get the default start first, only the smaller one gets the other parse starts.
+  let w = order[0], z: Uint8Array;
   if (order.length > 1 && order[1].c <= order[0].c * (1 + FLAT_CLOSE)) {
-    const p2 = full(order[1].form, order[1].raw, order[1].plain);
-    if (p2.length < png.length) png = p2;
-  }
-  if (VERBOSE) console.error('pick flat', order[0].form.name, png.length);
+    const z0 = fullZ(w.raw, w.plain, []), z1 = fullZ(order[1].raw, order[1].plain, []);
+    const b0 = png(w.form, z0).length, b1 = png(order[1].form, z1).length;
+    if (b1 < b0) w = order[1];
+    z = fullZ(w.raw, w.plain, starts(w.raw, w.plain), b1 < b0 ? z1 : z0);
+  } else z = fullZ(w.raw, w.plain, starts(w.raw, w.plain));
+  const out = png(w.form, z);
+  if (VERBOSE) console.error('pick flat', w.form.name, out.length);
   T('full');
-  return png;
+  return out;
 }
 
 // zlib over-rates the shadow form when it is close (its final optimal parse gains less than the identity form's):
