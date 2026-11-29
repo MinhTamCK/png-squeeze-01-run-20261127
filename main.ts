@@ -22,16 +22,16 @@ function T(label: string): void { if (!PROF) return; const t = performance.now()
 // Fixed work sizes (never the clock): about 11-16 s CPU for a set of 8 on one CPU here.
 const BAND = 16, SCREEN_LEVEL = 6, BRUTE_LEVEL = 4, BRUTE_CTX = 32768;
 const R = 2, RI = 1; // small inputs: two extra split/refine rounds (cheap); large inputs: one (time gate)
-const SMALL = { chain: 1024, iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: 384, iters: 3, blockIters: 4, rounds: 1, roundIters: RI };
+const SMALL = { chain: Number(process.env.SC ?? 1024), iters: 4, blockIters: 4, rounds: R, roundIters: RI }, LARGE = { chain: Number(process.env.LC ?? 192), iters: 3, blockIters: 4, rounds: 1, roundIters: RI };
 
 const BIAS = 0.3;
 // Match finder's third hash chain (12 bytes + pixel-run length): finds long repeats cheaply on true-colour images.
-const CHAIN3 = 256;
+const CHAIN3 = Number(process.env.C3 ?? 256);
 const BPP3 = 3;
 // Palette images: in the block refinement, maximal (258) matches also try every end length, not only code tops
 // (-0.3% bytes on flat images; fewer block iterations pay for the time).
 const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
-const DEEP_Z = 90000, DEEP_CHAIN = 1024;
+const DEEP_Z = 90000, DEEP_CHAIN = Number(process.env.DC ?? 384);
 // After the greedy 16-row bands: re-choose each 4-row strip by zlib on the strip plus the next 8 rows (finer strips or
 // more passes overfit zlib and lose on our encoder).
 const PASSES: [number, number, number][] = [[4, 8, 0]];
@@ -43,7 +43,7 @@ const VARIANTS: number[] = [];
 const LINE_TRIES = (process.env.LTRY ?? '0.97:8,0.97:32').split(',').map((t) => t.split(':').map(Number));
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
 // True-colour: finer splits and three split/re-parse rounds were smaller on every eval image (-0.1..-0.2%).
-const TRUE_R = { rounds: 3, minSyms: 128 };
+const TRUE_R = { rounds: Number(process.env.TR ?? 3), minSyms: 128 };
 const ONE_R = { rounds: 3, minSyms: 64 };
 const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
 const STACK_VARIANTS = 2; // greedy starts 4 and 8 on the stacked file; more starts gained ~0.01% for +15% CPU on s0
@@ -114,7 +114,8 @@ function squeeze(buf: Uint8Array): Uint8Array {
     if (JUDGE && best !== brute && band.z <= best.z * JUDGE && band.z >= best.z * JUDGE_LO) {
       const bpp = best.form.bpp, rl = width * bpp + 1;
       const po = { chain: JUDGE_CHAIN, nice: 1 << 20, iters: JUDGE_IT, blockIters: JUDGE_IT, rounds: 0, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: 512, lim: 258 };
-      const c3 = bpp >= BPP3 ? CHAIN3 : 0;
+      const c3 = bpp >= BPP3 ? Number(process.env.J3 ?? 0) : 0;
+      T('  pre-judge');
       const a = zdeflate(band.raw!, po, findMatches(band.raw!, po.chain, po.nice, po.probes, c3, bpp)).length;
       const b = zdeflate(best.raw!, po, findMatches(best.raw!, po.chain, po.nice, po.probes, c3, bpp)).length;
       if (VERBOSE) console.error('judge band', a, 'vs', best.choice, b);
@@ -133,6 +134,7 @@ function squeeze(buf: Uint8Array): Uint8Array {
   // Full encode of one form: bestDeflate's parse starts on 1-byte forms; stacked forms get STACK_VARIANTS starts.
   const full = (form: Form, r: Uint8Array, plain: boolean): Uint8Array => {
     const mm = findMatches(r, o.chain, o.nice, o.probes, plain ? chain3 : 0, plain ? bpp : 1);
+    T('  matches');
     // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy
     // statistics ignoring matches below 3..8, a perturbed start) with finer splits and extra split/re-parse rounds.
     let z = plain ? bestDeflate(r, o, mm, bpp !== 1 ? [] : r.length <= ONE_SMALL ? ONE_VARIANTS : ONE_VARIANTS.slice(0, ONE_LARGE))
