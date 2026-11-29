@@ -35,7 +35,8 @@ const PASSES: [number, number, number][] = [[4, 8, 0]];
 // one iteration; nice must stay unbounded or the judge misranks UI captures).
 const JUDGE = 1.01, JUDGE_LO = 0.97, JUDGE_CHAIN = 16, JUDGE_IT = 1;
 const VARIANTS: number[] = [];
-const LINE_PAIR_COV = (process.env.LPC ?? '0.99').split(',').map(Number), LINE_MIN4 = +(process.env.LM4 ?? 8); // line-aligned 4-row groups (lines.ts), pair coverage of the palette
+// Line-aligned 4-row groups (lines.ts): tries of (pair coverage of the palette, min count of a 4-pattern to get slots).
+const LINE_TRIES = (process.env.LTRY ?? '0.97:8,0.97:32').split(',').map((t) => t.split(':').map(Number));
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
 // True-colour: finer splits and three split/re-parse rounds were smaller on every eval image (-0.1..-0.2%).
 const TRUE_R = { rounds: 3, minSyms: 128 };
@@ -144,8 +145,8 @@ function squeeze(buf: Uint8Array): Uint8Array {
       if (p2.length < png.length) { png = p2; stk = { st, z }; }
     }
     }
-    for (const pc of LINE_PAIR_COV) {
-      const st = lineForm(img.rgba, width, height, 16, pc, LINE_MIN4);
+    for (const [pc, m4] of LINE_TRIES) {
+      const st = lineForm(img.rgba, width, height, 16, pc, m4);
       if (!st) break;
       const z = zdeflate(st.raw, o, findMatches(st.raw, o.chain, o.nice, o.probes, 0, 1));
       const p2 = encodePng(width, height, st.form, z);
