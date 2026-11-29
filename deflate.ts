@@ -533,7 +533,7 @@ function writeBlock(bw: BitWriter, p: Parse, s: number, e: number, last: boolean
   bw.write(llCodes[256], llLens[256]);
 }
 
-export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[]; rounds?: number; roundIters?: number; minSyms?: number; greedyMin?: number; lim?: number; lim0?: number; lateLim0?: boolean }
+export interface DeflateOpts { chain: number; nice: number; iters: number; blockIters: number; probes?: number[]; rounds?: number; roundIters?: number; minSyms?: number; greedyMin?: number; lim?: number; lim0?: number; lateLim0?: boolean; seed?: number }
 /** Matches shorter than 258 try every length up to this (else only up to 32, then code tops and in full). */
 let parseLim = 32, parseLim0 = 32;
 
@@ -573,7 +573,20 @@ function refine(data: Uint8Array, m: Matches, p: Parse, bounds: number[], iters:
   return [fin, finBounds];
 }
 
-/** zlib stream of data. */
+/**
+ * Smallest zlib stream of `data` over several parse starts (each a patch of `o`: greedyMin, seed, iters, rounds, ...),
+ * all on the same matches. The first variant is `o` itself. Deterministic: no clock, fixed list.
+ */
+export function bestDeflate(data: Uint8Array, o: DeflateOpts, m?: Matches, variants: Partial<DeflateOpts>[] = []): Uint8Array {
+  m ??= findMatches(data, o.chain, o.nice, o.probes);
+  let best = zdeflate(data, o, m);
+  for (const v of variants) {
+    const z = zdeflate(data, { ...o, ...v }, m);
+    if (z.length < best.length) best = z;
+  }
+  return best;
+}
+
 
 // ---- WebAssembly hot loops (wasm/hot.ts compiled to wasm/hot.wasm) ----
 const wasmMod = new WebAssembly.Module(readFileSync(new URL('./wasm/hot.wasm', import.meta.url)));
@@ -668,6 +681,13 @@ export function zdeflate(data: Uint8Array, o: DeflateOpts, m?: Matches): Uint8Ar
   else {
     for (let i = 0; i < 286; i++) llCost[i] = i < 256 ? 8 : 7;
     for (let i = 0; i < 30; i++) dCost[i] = 5;
+  }
+  // Deterministic perturbation of the starting costs (multi-start): the iterated parse is chaotic in its start.
+  if (o.seed) {
+    let x = o.seed >>> 0;
+    const r = (): number => { x = (Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return x / 4294967296 * 2 - 1; };
+    for (let i = 0; i < 286; i++) llCost[i] *= 1 + 0.15 * r();
+    for (let i = 0; i < 30; i++) dCost[i] *= 1 + 0.15 * r();
   }
   let bestBits = Infinity;
   // Two parse buffers: the best so far and the one being written.

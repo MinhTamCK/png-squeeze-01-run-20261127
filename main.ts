@@ -7,7 +7,7 @@ import { deflateSync } from 'node:zlib';
 import { decode, encodePng, formsOf, chunkOverhead } from './png.ts';
 import type { Form } from './png.ts';
 import { filtered, banded } from './filter.ts';
-import { zdeflate, findMatches } from './deflate.ts';
+import { zdeflate, findMatches, bestDeflate } from './deflate.ts';
 import type { Choice } from './filter.ts';
 import { stackedForm } from './stack.ts';
 
@@ -29,6 +29,9 @@ const PAL = { lim0: 258, lateLim0: true, iters: 2, blockIters: 2 };
 const DEEP_Z = 90000, DEEP_CHAIN = 1024;
 const VARIANTS: number[] = [];
 const STACK_K = 2, STACK_BANDS = [0, 16]; // 16: per band of rows, pairs at either phase or plain rows
+const ONE_R = { rounds: 3, minSyms: 64 };
+const ONE_VARIANTS = [4, 8, 3, 0, 6].map((greedyMin) => ({ ...ONE_R, greedyMin })).concat([{ ...ONE_R, greedyMin: 0, seed: 7 }]);
+const ONE_SMALL = 1 << 19, ONE_LARGE = 1;
 
 function squeeze(buf: Uint8Array): Uint8Array {
   const img = decode(buf);
@@ -81,7 +84,9 @@ function squeeze(buf: Uint8Array): Uint8Array {
   const o = { ...(small ? SMALL : best.z < DEEP_Z ? { ...LARGE, chain: DEEP_CHAIN } : LARGE), nice: 1 << 20, probes: [rl, 2 * rl, bpp, 2 * bpp, rl - bpp, rl + bpp, 3 * rl, 4 * rl, 5 * rl, 6 * rl, 7 * rl, 8 * rl], greedyMin: bpp >= 3 ? 8 : 0, minSyms: bpp === 1 ? 128 : 512, lim: 258, ...(best.form.ct === 3 ? PAL : {}) };
   const chain3 = bpp >= BPP3 ? CHAIN3 : 0;
   const m = findMatches(raw, o.chain, o.nice, o.probes, chain3, bpp);
-  let mine = zdeflate(raw, o, m);
+  // 1 byte per pixel (palette, grey): the iterated parse is chaotic in its start, so try several starts (greedy
+  // statistics ignoring matches below 3..8, a perturbed start) with finer splits and extra split/re-parse rounds.
+  let mine = bestDeflate(raw, o, m, bpp !== 1 ? [] : raw.length <= ONE_SMALL ? ONE_VARIANTS : ONE_VARIANTS.slice(0, ONE_LARGE));
   // Small inputs are cheap: also try other split granularities on the same matches, keep the smallest.
   if (small) for (const minSyms of VARIANTS) {
     const z = zdeflate(raw, { ...o, minSyms }, m);
